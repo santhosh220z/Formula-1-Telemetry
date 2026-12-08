@@ -11,7 +11,7 @@ class FakeSession:
 def test_session_codes_allowlist():
     from core.session_manager import SESSION_CODES
 
-    assert SESSION_CODES == ["Q", "R", "FP1", "FP2", "FP3"]
+    assert SESSION_CODES == ["Q", "R", "S", "SQ", "SS", "FP1", "FP2", "FP3"]
 
 
 def test_validate_session_code_returns_uppercase_code():
@@ -19,6 +19,14 @@ def test_validate_session_code_returns_uppercase_code():
 
     assert validate_session_code("q") == "Q"
     assert validate_session_code("fp2") == "FP2"
+
+
+def test_validate_session_code_accepts_sprint_codes():
+    from core.session_manager import validate_session_code
+
+    assert validate_session_code("s") == "S"
+    assert validate_session_code("sq") == "SQ"
+    assert validate_session_code("ss") == "SS"
 
 
 def test_validate_session_code_rejects_unknown():
@@ -48,6 +56,105 @@ def test_filter_event_schedule_drops_testing_keeps_chronology():
     events = filter_event_schedule(schedule)
 
     assert events == ["Bahrain Grand Prix", "Saudi Arabian Grand Prix"]
+
+
+def schedule_frame(rows) -> pd.DataFrame:
+    columns = ["EventName"] + [f"Session{i}" for i in range(1, 6)]
+    return pd.DataFrame([dict(zip(columns, row)) for row in rows], columns=columns)
+
+
+def test_sessions_from_schedule_maps_conventional_weekend():
+    from core.session_manager import sessions_from_schedule
+
+    schedule = schedule_frame(
+        [("Bahrain Grand Prix", "Practice 1", "Practice 2", "Practice 3", "Qualifying", "Race")]
+    )
+
+    codes = sessions_from_schedule(schedule, "Bahrain Grand Prix")
+
+    assert codes == ["FP1", "FP2", "FP3", "Q", "R"]
+
+
+def test_sessions_from_schedule_maps_modern_sprint_weekend():
+    from core.session_manager import sessions_from_schedule
+
+    schedule = schedule_frame(
+        [
+            ("Austrian Grand Prix", "Practice 1", "Sprint Qualifying", "Sprint", "Qualifying", "Race"),
+            ("Old Sprint", "Practice 1", "Qualifying", "Sprint Shootout", "Sprint", "Race"),
+        ]
+    )
+
+    assert sessions_from_schedule(schedule, "Austrian Grand Prix") == ["FP1", "SQ", "S", "Q", "R"]
+    assert sessions_from_schedule(schedule, "Old Sprint") == ["FP1", "Q", "SS", "S", "R"]
+
+
+def test_sessions_from_schedule_unknown_event_raises():
+    from core.session_manager import sessions_from_schedule
+
+    schedule = schedule_frame(
+        [("Bahrain Grand Prix", "Practice 1", "Practice 2", "Practice 3", "Qualifying", "Race")]
+    )
+
+    with pytest.raises(ValueError):
+        sessions_from_schedule(schedule, "Missing Grand Prix")
+
+
+def test_available_sessions_uses_schedule(monkeypatch):
+    from core import session_manager
+
+    schedule = schedule_frame(
+        [
+            ("Bahrain Grand Prix", "Practice 1", "Practice 2", "Practice 3", "Qualifying", "Race"),
+            ("Austrian Grand Prix", "Practice 1", "Sprint Qualifying", "Sprint", "Qualifying", "Race"),
+        ]
+    )
+    monkeypatch.setattr(
+        session_manager.fastf1, "get_event_schedule", lambda year: schedule
+    )
+
+    assert session_manager.available_sessions(2024, "Austrian Grand Prix", timeout=5) == [
+        "FP1", "SQ", "S", "Q", "R",
+    ]
+
+
+def test_event_summary_reports_round_location_and_date(monkeypatch):
+    from core import session_manager
+
+    schedule = pd.DataFrame(
+        {
+            "RoundNumber": [1, 2],
+            "EventName": ["Bahrain Grand Prix", "Saudi Arabian Grand Prix"],
+            "Country": ["Bahrain", "Saudi Arabia"],
+            "Location": ["Sakhir", "Jeddah"],
+            "EventDate": pd.to_datetime(["2024-03-02", "2024-03-09"]),
+        }
+    )
+    monkeypatch.setattr(
+        session_manager.fastf1, "get_event_schedule", lambda year: schedule
+    )
+
+    meta = session_manager.event_summary(2024, "Saudi Arabian Grand Prix", timeout=5)
+
+    assert meta == {
+        "round": 2,
+        "country": "Saudi Arabia",
+        "location": "Jeddah",
+        "date": "2024-03-09",
+    }
+
+
+def test_event_summary_unknown_event_raises(monkeypatch):
+    from core import session_manager
+
+    monkeypatch.setattr(
+        session_manager.fastf1,
+        "get_event_schedule",
+        lambda year: schedule_frame([("Bahrain Grand Prix", "Practice 1", "Practice 2", "Practice 3", "Qualifying", "Race")])
+    )
+
+    with pytest.raises(ValueError):
+        session_manager.event_summary(2024, "Missing Grand Prix", timeout=5)
 
 
 def test_has_timing_data_true_when_any_lap_timed():
@@ -195,74 +302,183 @@ def test_driver_candidates_falls_back_to_laps_team(monkeypatch):
     assert candidates.loc["VER", "team"] == "Red Bull Racing"
 
 
-def test_driver_image_path_matches_exact_name(tmp_path, monkeypatch):
+def test_get_driver_headshot_url_extracts_from_results(monkeypatch):
+    from core import session_manager
+    import pandas as pd
+
+    # Mock requests.head to fail (no year-specific URLs available in test)
+    def mock_head(url, timeout):
+        class MockResp:
+            status_code = 404
+        return MockResp()
+    monkeypatch.setattr(session_manager.requests, "head", staticmethod(mock_head))
+
+    # Mock session with results containing HeadshotUrl
+    class MockSession:
+        def __init__(self):
+            self.results = pd.DataFrame({
+                "Abbreviation": ["VER", "HAM"],
+                "HeadshotUrl": ["https://example.com/ver.png", "https://example.com/ham.png"]
+            })
+
+    session = MockSession()
+    url = session_manager.get_driver_headshot_url(session, "VER", 2024)
+    assert url == "https://example.com/ver.png"
+
+    url = session_manager.get_driver_headshot_url(session, "HAM", 2024)
+    assert url == "https://example.com/ham.png"
+
+    # Missing driver returns None (no HeadshotUrl, HEAD requests fail)
+    url = session_manager.get_driver_headshot_url(session, "NOR", 2024)
+    assert url is None
+
+
+def test_get_driver_headshot_url_handles_missing_results(monkeypatch):
     from core import session_manager
 
-    monkeypatch.setattr(session_manager, "DRIVER_IMAGES_DIR", str(tmp_path))
-    folder = tmp_path / "2024"
-    folder.mkdir()
-    image = folder / "MAX VERSTAPPEN.png"
-    image.write_bytes(b"png")
+    def mock_head(url, timeout):
+        class MockResp:
+            status_code = 404
+        return MockResp()
+    monkeypatch.setattr(session_manager.requests, "head", staticmethod(mock_head))
 
-    assert session_manager.driver_image_path(2024, "Max Verstappen") == str(image)
+    class MockSession:
+        def __init__(self):
+            self.results = None
+
+    session = MockSession()
+    url = session_manager.get_driver_headshot_url(session, "VER", 2024)
+    assert url is None
 
 
-def test_driver_image_path_normalizes_accents(tmp_path, monkeypatch):
+def test_get_driver_headshot_url_handles_missing_headshot_column(monkeypatch):
+    from core import session_manager
+    import pandas as pd
+
+    def mock_head(url, timeout):
+        class MockResp:
+            status_code = 404
+        return MockResp()
+    monkeypatch.setattr(session_manager.requests, "head", staticmethod(mock_head))
+
+    class MockSession:
+        def __init__(self):
+            self.results = pd.DataFrame({
+                "Abbreviation": ["VER"],
+                "SomeOtherColumn": ["value"]
+            })
+
+    session = MockSession()
+    url = session_manager.get_driver_headshot_url(session, "VER", 2024)
+    assert url is None
+
+
+def test_download_driver_headshot_caches_result(monkeypatch):
     from core import session_manager
 
-    monkeypatch.setattr(session_manager, "DRIVER_IMAGES_DIR", str(tmp_path))
-    folder = tmp_path / "2024"
-    folder.mkdir()
-    image = folder / "NICO HULKENBERG.png"
-    image.write_bytes(b"png")
+    # Clear cache before test
+    session_manager._headshot_cache.clear()
 
-    assert session_manager.driver_image_path(2024, "Nico Hülkenberg") == str(image)
+    class MockSession:
+        def __init__(self):
+            self.results = None  # Will use get_driver_headshot_url mock
+
+    class MockResponse:
+        def __init__(self, content, content_type):
+            self.content = content
+            self.headers = {"Content-Type": content_type}
+
+    call_count = {"count": 0}
+
+    def mock_req_get(url, timeout):
+        call_count["count"] += 1
+        return MockResponse(b"fake-image-data", "image/png")
+
+    # Mock get_driver_headshot_url to return a test URL
+    def mock_get_url(session, driver_code, year):
+        return "https://example.com/ver.png"
+
+    monkeypatch.setattr(session_manager, "get_driver_headshot_url", mock_get_url)
+    monkeypatch.setattr(session_manager.requests, "get", staticmethod(mock_req_get))
+
+    session = MockSession()
+
+    # First call - should fetch
+    result1 = session_manager.download_driver_headshot(session, "VER", 2024, "Austrian Grand Prix")
+    assert result1 == b"fake-image-data"
+    assert call_count["count"] == 1
+
+    # Second call - should use cache
+    result2 = session_manager.download_driver_headshot(session, "VER", 2024, "Austrian Grand Prix")
+    assert result2 == b"fake-image-data"
+    assert call_count["count"] == 1  # No additional network call
 
 
-def test_driver_image_path_maps_known_aliases(tmp_path, monkeypatch):
+def test_download_driver_headshot_returns_none_on_invalid_content_type(monkeypatch):
     from core import session_manager
 
-    monkeypatch.setattr(session_manager, "DRIVER_IMAGES_DIR", str(tmp_path))
-    folder = tmp_path / "2020"
-    folder.mkdir()
-    files = {
-        "LEWIS HAMLITON.png": "Lewis Hamilton",
-        "VALTARI BOTTAS.png": "Valtteri Bottas",
-        "JACK AITKIN.png": "Jack Aitken",
-        "ZHOU GUANYU.png": "Guanyu Zhou",
-        "KIMI ANTONELLI.png": "Andrea Kimi Antonelli",
-        "ALEXANDER ALBON.png": "Alex Albon",
-        "CARLOS SAINZ.png": "Carlos Sainz Jr.",
-    }
-    for filename in files:
-        (folder / filename).write_bytes(b"png")
+    session_manager._headshot_cache.clear()
 
-    for filename, full_name in files.items():
-        assert session_manager.driver_image_path(2020, full_name) == str(folder / filename)
+    class MockSession:
+        def __init__(self):
+            pass
+
+    class MockResponse:
+        def __init__(self):
+            self.content = b"not-an-image"
+            self.headers = {"Content-Type": "text/html"}
+
+    def mock_req_get(url, timeout):
+        return MockResponse()
+
+    def mock_get_url(session, driver_code, year):
+        return "https://example.com/ver.png"
+
+    monkeypatch.setattr(session_manager, "get_driver_headshot_url", mock_get_url)
+    monkeypatch.setattr(session_manager.requests, "get", staticmethod(mock_req_get))
+
+    session = MockSession()
+    result = session_manager.download_driver_headshot(session, "VER", 2024, "Austrian Grand Prix")
+    assert result is None
 
 
-def test_driver_image_path_prefers_exact_match_before_alias(tmp_path, monkeypatch):
+def test_download_driver_headshot_returns_none_on_network_error(monkeypatch):
     from core import session_manager
 
-    monkeypatch.setattr(session_manager, "DRIVER_IMAGES_DIR", str(tmp_path))
-    folder_2020 = tmp_path / "2020"
-    folder_2021 = tmp_path / "2021"
-    folder_2020.mkdir()
-    folder_2021.mkdir()
-    exact = folder_2020 / "DANIIL KVYAT.png"
-    alias = folder_2021 / "DANIIL KYVAT.png"
-    exact.write_bytes(b"png")
-    alias.write_bytes(b"png")
+    session_manager._headshot_cache.clear()
 
-    assert session_manager.driver_image_path(2020, "Daniil Kvyat") == str(exact)
-    assert session_manager.driver_image_path(2021, "Daniil Kvyat") == str(alias)
+    class MockSession:
+        def __init__(self):
+            pass
+
+    def mock_req_get(url, timeout):
+        raise Exception("Network error")
+
+    def mock_get_url(session, driver_code, year):
+        return "https://example.com/ver.png"
+
+    monkeypatch.setattr(session_manager, "get_driver_headshot_url", mock_get_url)
+    monkeypatch.setattr(session_manager.requests, "get", staticmethod(mock_req_get))
+
+    session = MockSession()
+    result = session_manager.download_driver_headshot(session, "VER", 2024, "Austrian Grand Prix")
+    assert result is None
 
 
-def test_driver_image_path_returns_none_when_missing(tmp_path, monkeypatch):
+def test_download_driver_headshot_returns_none_when_no_url(monkeypatch):
     from core import session_manager
 
-    monkeypatch.setattr(session_manager, "DRIVER_IMAGES_DIR", str(tmp_path))
-    (tmp_path / "2024").mkdir()
+    session_manager._headshot_cache.clear()
 
-    assert session_manager.driver_image_path(2024, "Max Verstappen") is None
-    assert session_manager.driver_image_path(2019, "Max Verstappen") is None
+    class MockSession:
+        def __init__(self):
+            pass
+
+    def mock_get_url(session, driver_code, year):
+        return None
+
+    monkeypatch.setattr(session_manager, "get_driver_headshot_url", mock_get_url)
+
+    session = MockSession()
+    result = session_manager.download_driver_headshot(session, "VER", 2024, "Austrian Grand Prix")
+    assert result is None

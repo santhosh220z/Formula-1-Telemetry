@@ -6,28 +6,29 @@ import unicodedata
 import fastf1
 import fastf1.plotting
 import pandas as pd
-
+import requests
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.path.join(_REPO_ROOT, ".fastf1_cache")
-DRIVER_IMAGES_DIR = os.path.join(_REPO_ROOT, "drivers images")
+DRIVER_HEADSHOTS_DIR = os.path.join(CACHE_DIR, "driver_headshots")
 
-SESSION_CODES = ["Q", "R", "FP1", "FP2", "FP3"]
+SESSION_CODES = ["Q", "R", "S", "SQ", "SS", "FP1", "FP2", "FP3"]
+
+_SESSION_NAME_TO_CODE = {
+    "Practice 1": "FP1",
+    "Practice 2": "FP2",
+    "Practice 3": "FP3",
+    "Qualifying": "Q",
+    "Race": "R",
+    "Sprint": "S",
+    "Sprint Qualifying": "SQ",
+    "Sprint Shootout": "SS",
+}
 
 _SCHEDULE_TIMEOUT_S = 25.0
 
 _FALLBACK_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
 
-_DRIVER_IMAGE_ALIASES = {
-    "LEWIS HAMILTON": "LEWIS HAMLITON",
-    "VALTTERI BOTTAS": "VALTARI BOTTAS",
-    "DANIIL KVYAT": "DANIIL KYVAT",
-    "JACK AITKEN": "JACK AITKIN",
-    "LOGAN SARGEANT": "LOGAN SERGEANT",
-    "GUANYU ZHOU": "ZHOU GUANYU",
-    "ANDREA KIMI ANTONELLI": "KIMI ANTONELLI",
-    "ALEX ALBON": "ALEXANDER ALBON",
-    "CARLOS SAINZ JR": "CARLOS SAINZ",
-}
+_headshot_cache = {} # In-memory cache keyed by (year, event, driver_code)
 
 _cache_enabled = False
 
@@ -37,6 +38,7 @@ def enable_cache() -> None:
     if _cache_enabled:
         return
     os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(DRIVER_HEADSHOTS_DIR, exist_ok=True)
     fastf1.Cache.configure(cache_dir=CACHE_DIR)
     _cache_enabled = True
 
@@ -54,7 +56,25 @@ def filter_event_schedule(schedule: pd.DataFrame) -> list[str]:
     return list(names[~is_testing])
 
 
-def available_events(year: int, timeout: float = _SCHEDULE_TIMEOUT_S) -> list[str]:
+def sessions_from_schedule(schedule: pd.DataFrame, event: str) -> list[str]:
+    match = schedule[schedule["EventName"] == event]
+    if match.empty:
+        raise ValueError(f"Event {event!r} is not on this season's schedule")
+    row = match.iloc[0]
+    codes = []
+    for index in range(1, 6):
+        name = row.get(f"Session{index}")
+        if pd.isna(name):
+            continue
+        code = _SESSION_NAME_TO_CODE.get(str(name))
+        if code is not None:
+            codes.append(code)
+    if not codes:
+        raise ValueError(f"No known sessions in the schedule for {event!r}")
+    return codes
+
+
+def _load_schedule(year: int, timeout: float) -> pd.DataFrame:
     outcome: dict = {}
 
     def _fetch():
@@ -73,7 +93,36 @@ def available_events(year: int, timeout: float = _SCHEDULE_TIMEOUT_S) -> list[st
         )
     if "error" in outcome:
         raise outcome["error"]
-    return filter_event_schedule(outcome["schedule"])
+    return outcome["schedule"]
+
+
+def available_events(year: int, timeout: float = _SCHEDULE_TIMEOUT_S) -> list[str]:
+    return filter_event_schedule(_load_schedule(year, timeout))
+
+
+def available_sessions(
+    year: int, event: str, timeout: float = _SCHEDULE_TIMEOUT_S
+) -> list[str]:
+    return sessions_from_schedule(_load_schedule(year, timeout), event)
+
+
+def _clean_text(value) -> str:
+    return "" if pd.isna(value) else str(value)
+
+
+def event_summary(year: int, event: str, timeout: float = _SCHEDULE_TIMEOUT_S) -> dict:
+    schedule = _load_schedule(year, timeout)
+    match = schedule[schedule["EventName"] == event]
+    if match.empty:
+        raise ValueError(f"Event {event!r} is not on this season's schedule")
+    row = match.iloc[0]
+    date = row.get("EventDate")
+    return {
+        "round": int(row["RoundNumber"]),
+        "country": _clean_text(row.get("Country")),
+        "location": _clean_text(row.get("Location")),
+        "date": "" if pd.isna(date) else pd.to_datetime(date).date().isoformat(),
+    }
 
 
 def parse_lap_label(label: str):
@@ -136,29 +185,64 @@ def driver_candidates(session) -> pd.DataFrame:
     return candidates[["name", "team", "color"]]
 
 
-def _image_key(text: str) -> str:
-    ascii_text = (
-        unicodedata.normalize("NFKD", str(text))
-        .encode("ascii", "ignore")
-        .decode("ascii")
-    )
-    return " ".join(re.sub(r"[^A-Za-z0-9]+", " ", ascii_text).upper().split())
+# Image key logic removed as we use HeadshotUrl directly from FastF1 results
+
+def get_driver_headshot_url(session, driver_code: str, year: int) -> str | None:
+    code_lower = driver_code.lower()
+    code_upper = driver_code.upper()
+    year_patterns = [
+        f"https://www.formula1.com/content/dam/fom-website/drivers/{year}/{code_lower}/{code_lower}.png",
+        f"https://media.formula1.com/content/dam/fom-website/drivers/{year}/{code_lower}/{code_lower}.png",
+        f"https://www.formula1.com/content/dam/fom-website/drivers/{year}/{code_upper}/{code_upper}.png",
+    ]
+
+    # Try year-specific URLs first
+    try:
+        for url in year_patterns:
+            response = requests.head(url, timeout=5)
+            if response.status_code == 200:
+                content_type = response.headers.get('Content-Type', '')
+                if content_type.startswith('image/'):
+                    return url
+    except Exception:
+        pass
+
+    # Fall back to session.results HeadshotUrl (current image, not year-specific)
+    if hasattr(session, "results") and isinstance(session.results, pd.DataFrame):
+        row = session.results[session.results["Abbreviation"] == driver_code]
+        if not row.empty and "HeadshotUrl" in row.columns:
+            url = str(row["HeadshotUrl"].iloc[0])
+            if url and url.lower() not in ("nan", "none", ""):
+                return url
+
+    return None
 
 
-def driver_image_path(year: int, full_name: str) -> str | None:
-    folder = os.path.join(DRIVER_IMAGES_DIR, str(year))
-    if not os.path.isdir(folder):
+def download_driver_headshot(session, driver_code: str, year: int, event: str) -> bytes | None:
+    key = (year, event, driver_code)
+    if key in _headshot_cache:
+        return _headshot_cache[key]
+
+    url = get_driver_headshot_url(session, driver_code, year)
+    if not url:
+        print(f"[headshot] No HeadshotUrl for {driver_code} in session results")
         return None
-    index = {}
-    for filename in os.listdir(folder):
-        stem, extension = os.path.splitext(filename)
-        if extension.lower() == ".png":
-            index[_image_key(stem)] = os.path.join(folder, filename)
-    key = _image_key(full_name)
-    if key in index:
-        return index[key]
-    alias = _DRIVER_IMAGE_ALIASES.get(key)
-    return index.get(alias) if alias else None
+
+    try:
+        response = requests.get(url, timeout=10)
+
+        content_type = response.headers.get('Content-Type', '')
+        if not content_type.startswith('image/'):
+            print(f"[headshot] Invalid content-type for {driver_code} ({year}): {content_type}")
+            return None
+
+        image_bytes = response.content
+        _headshot_cache[key] = image_bytes
+        print(f"[headshot] Downloaded {len(image_bytes)} bytes for {driver_code} ({year})")
+        return image_bytes
+    except Exception as exc:
+        print(f"[headshot] Failed to download {driver_code} ({year}): {exc}")
+        return None
 
 
 def get_circuit_info(session):
