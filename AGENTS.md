@@ -8,7 +8,7 @@
 
 ## Product contract
 
-"Pit Wall Telemetry": F1 dashboard where the user selects season (2020–present), GP, session (Q, R, FP1–FP3) and two drivers, then gets:
+"Pit Wall Telemetry": F1 dashboard where the user selects season (2020–present), GP, session (Q, R, Sprint, Sprint Qualifying/Shootout, FP1–FP3) and two drivers (same driver twice compares two laps), then gets:
 
 1. **Synced 5-trace telemetry comparison** — Speed, Delta Time, Throttle, Brake, Gear. Plotly `make_subplots`, shared x-axis (distance), linked zoom/pan, unified crosshair.
 2. **Track map** — 2D circuit outline from GPS data with corner apex markers (T1, T2 …) and a mini-sector advantage heat map (each segment colored by the faster driver).
@@ -17,27 +17,32 @@
 
 ## Stack
 
-- Python 3.10+ · Streamlit · FastF1 · NumPy/Pandas/SciPy (SciPy for `interp1d` distance-grid resampling and numerical gradients) · Plotly **graph objects only** for all charts (no `st.line_chart`, no matplotlib).
-- Persistence: FastF1 disk cache in `.fastf1_cache/` + Streamlit caching: `st.cache_resource` for loaded fastf1 Session objects (they are not picklable — `st.cache_data` will fail on them), `st.cache_data` for derived DataFrames.
+- Python 3.10+ · Dash · FastF1 · NumPy/Pandas/SciPy (SciPy for `interp1d` distance-grid resampling and numerical gradients) · Plotly **graph objects only** for all charts (no matplotlib).
+- Persistence: FastF1 disk cache in `.fastf1_cache/` + module-level dict caches in `app.py`: `_SESSION_CACHE` for loaded fastf1 Session objects (not picklable — never put them in `dcc.Store`), `_ANALYSIS_CACHE` keyed on (year, event, session, drivers, laps) so follow-slider moves re-render figures without rebuilding telemetry, `_STINT_CACHE` for tire data.
 
 ## Target structure
 
 ```
-core/                     # pure Python: fastf1 + numpy/pandas/scipy; NO streamlit imports
-  session_manager.py      # session loading, caching, metadata
+core/                     # pure Python: fastf1 + numpy/pandas/scipy; NO dash/streamlit imports
+  session_manager.py      # session loading, caching, event/session metadata
   telemetry_resampler.py  # distance-based resampling; aligns both drivers on a common grid; delta-time math
-  corner_analyzer.py      # micro-sector + apex metrics
-  tire_model.py           # stint degradation & compound normalization
-components/               # Plotly figure builders: take core outputs, return go.Figure
-  telemetry_plots.py      # synced 5-row chart
-  track_map.py            # circuit outline + advantage map
-  tables.py               # corner breakdown & stint stats
-app.py                    # Streamlit wiring only (widgets, layout, st.* calls, CSS)
+  corner_analyzer.py      # corner metrics, corner-aligned advantage sectors
+  tire_model.py           # stint degradation (slope, R2) & compound normalization
+  summary.py              # per-lap verdict metrics (lap times, top speed, delta)
+components/               # Plotly figure builders + theme: take core outputs, return display objects
+  theme.py                # single source of chart/UI color tokens, contrast helpers, compound colors
+  telemetry_plots.py      # synced 5-row chart, corner guides, delta shading
+  track_map.py            # circuit outline, advantage sectors, corner focus zoom
+  stint_plots.py          # stint lap-time evolution + fits
+  tables.py               # corner breakdown & stint frames for st.dataframe
+tests/                    # pytest: core modules, components, theme, AppTest boot
+app.py                    # Dash wiring only (layout, callbacks, dcc/html, module caches)
+assets/style.css          # Dash auto-serves and auto-links /assets/*; single CSS source
 drivers images/<year>/<DRIVER FULL NAME>.png  # portraits; resolved by core.session_manager.driver_image_path
 ```
 
 - Data flow: `app.py` → `core.session_manager` → `core.telemetry_resampler` (both drivers) → `core.corner_analyzer` / `core.tire_model` → `components.*` → figures rendered in `app.py`.
-- Imports are plain top-level (`from core.telemetry_resampler import ...`) — `streamlit run app.py` runs from repo root, so no `sys.path` hacks (the old dashboard needed them; this layout does not).
+- Imports are plain top-level (`from core.telemetry_resampler import ...`) — `python app.py` runs from repo root, so no `sys.path` hacks (the old dashboard needed them; this layout does not).
 - Keep all math/analysis in `core/`, all plotting in `components/`; never call `fastf1` from `app.py` or `components/` directly.
 
 ## Commands (dev box: Windows / PowerShell)
@@ -45,30 +50,34 @@ drivers images/<year>/<DRIVER FULL NAME>.png  # portraits; resolved by core.sess
 ```powershell
 python -m venv venv
 venv\Scripts\pip install -r requirements.txt
-venv\Scripts\streamlit run app.py
+venv\Scripts\python app.py
+venv\Scripts\python -m pytest -q
 ```
 
-- No test/lint/typecheck config yet. While building, smoke-test modules with a `__main__` guard (`python core/corner_analyzer.py`) or `python -c "from core.x import f; ..."`. Add real tests before this section gets stale.
-- `py_compile` and `/_stcore/health` both miss import-time errors. Boot-verify after touching imports: `streamlit.testing.v1.AppTest.from_file("app.py").run()` (assert `at.exception` is empty).
+- Dash dev server on http://localhost:8050 (`debug=True` auto-reloads on file changes).
+- Tests live in `tests/` (pytest, no config file). They cover `core/`, `components/`, theme contrast helpers, and a Dash app-construction test of `app.py` with the schedule APIs monkeypatched (no network).
+- `py_compile` misses import-time errors. The app-construction test in `tests/test_app_boot.py` exists for this; keep it green after touching imports.
 - If FastF1 acts oddly after code changes, clear the cache (`Remove-Item -Recurse -Force .fastf1_cache`) before assuming a code bug.
-- Create `.gitignore` covering `.fastf1_cache/`, `venv/`, `__pycache__/` before the first commit — cached telemetry dumps will bloat the repo.
+- `.gitignore` covers `.fastf1_cache/`, `venv/`, `__pycache__/`, `graphify-out/`.
 
 ## FastF1 gotchas
 
 - Every new (year, GP, session) triple downloads from the F1 API on first load: slow (tens of seconds) and requires internet. Subsequent loads come from disk cache.
-- **F1 gates the livetiming archive behind an authenticated F1 TV account** (since ~15 Oct 2026, Fast-F1 issue #978). We pin `fastf1==3.9.0a0`, which added auth support. Users sign in once with `venv\Scripts\python -m fastf1 auth f1tv --authenticate` (needs an F1 TV Access/Pro/Premium subscription; token listed by `--status`, lives ~4 days). Without it, loads finish but `laps`/`get_car_data()` raise `DataNotLoadedError`; results-only data is still free (Jolpica/Ergast). `app.py` surfaces this with `_auth_hint` on data failures.
+- **F1 gates the livetiming archive behind an authenticated F1 TV account** (since ~15 Oct 2026, Fast-F1 issue #978). We pin `fastf1==3.9.2`; its stable auth flow replaced the pre-release login that broke with 400s on the F1 identity provider. Users sign in once with `venv\Scripts\python -m fastf1 auth f1tv --authenticate` (needs an F1 TV Access/Pro/Premium subscription; token listed by `--status`, lives ~4 days). If the password flow hits bot mitigation, retry with `--method browser` (needs the FastF1 Companion addon from `f1login.fastf1.dev`). Without a token, loads finish but `laps`/`get_car_data()` raise `DataNotLoadedError`; results-only data is still free (Jolpica/Ergast). `app.py` surfaces this with `_auth_hint` on data failures.
 - Call `fastf1.Cache.enable_cache(...)` (pointing at `.fastf1_cache`) before any `session.load()`.
 - **Never hardcode a GP-name map** (the old code shipped one and it was brittle/stale). Build dropdowns from `fastf1.get_event_schedule(year)` and resolve with `fastf1.get_session(year, event, code)`.
-- Session codes: `'Q'`, `'R'`, `'FP1'`…`'FP3'`.
+- Session codes: `'Q'`, `'R'`, `'S'` (Sprint), `'SQ'` (Sprint Qualifying), `'SS'` (Sprint Shootout), `'FP1'`…`'FP3'`. The sidebar list comes from the event schedule (`session_manager.available_sessions`), so sprint sessions only appear on sprint weekends.
 - In fastf1 3.9.0a0, `Session.laps` has `Team` but not `FullName`/`TeamName`; use `Session.results` (keyed by `Abbreviation`) for driver names and teams.
 - Apex markers: `session.get_circuit_info().corners` — X/Y are in the telemetry coordinate frame, so the map outline and markers align directly; `circuit_info.rotation` is only for cosmetic map orientation.
 - Pin dependencies with `==` in `requirements.txt` — fastf1's API changes between minor versions (e.g. plotting/color helpers changed in 3.4+).
 
-## Streamlit gotchas
+## Dash gotchas
 
-- `st.set_page_config(...)` must be the first `st` call in `app.py`.
-- Every widget interaction reruns the whole script top-to-bottom: never fetch or compute telemetry outside `st.cache_*`. Key caches on (year, event, session, driver pair).
-- Load the Session object once with `st.cache_resource`; everything downstream (resampled frames, corner tables) as `st.cache_data`.
+- `app.py` is a single Dash app; static CSS lives in `assets/` (Dash auto-serves and auto-links `/assets/style.css` — do not also link it by hand in `index_string`).
+- Callbacks only get the inputs they need. Follow-slider moves must hit `_ANALYSIS_CACHE` and only rebuild Plotly figures; never load a FastF1 session in a hot callback without `_cached_session`.
+- fastf1 Session objects are not JSON-serializable: keep them in module-level dicts, never in `dcc.Store`/`State`.
+- `dcc.Download` payloads must be JSON-safe — pass `content=frame.to_csv(...)` (string), not raw bytes.
+- Dynamically created components (`driver-a`, `lap-a`, …) rely on `suppress_callback_exceptions=True`; callbacks targeting them only fire once they exist in the layout.
 
 ## Conventions
 

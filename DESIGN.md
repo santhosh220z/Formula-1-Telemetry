@@ -3,7 +3,7 @@
 Direction supplied by the owner ("dark pit-wall UI aesthetic"). Transcribed; not invented.
 
 - **Identity:** pit-wall control room. Charts + data are the identity; chrome stays out of the way.
-- **Tokens (single source `style.css :root`, mirrored in `components/telemetry_plots.py`):**
+- **Tokens (single source `assets/style.css :root`, mirrored in `components/telemetry_plots.py`):**
   - `--pit-bg #0B0D10` page · `--pit-panel #0E1116` surface · `--pit-line #23262B` hairlines/grid
   - `--pit-text #D7DADE` primary text · `--pit-muted #8B9097` secondary text
   - `--pit-accent #FF1801` F1 red — allowed on: delta trace, winner highlights, primary CTA only
