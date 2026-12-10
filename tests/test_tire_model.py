@@ -79,6 +79,30 @@ def test_stint_stats_recovers_known_slope():
     assert abs(row["deg_total_s"] - 3.0) < 0.05
 
 
+def test_stint_stats_r2_is_one_for_perfect_fit():
+    from core.tire_model import stint_stats
+
+    session = fake_session(stint_laps("VER", "SOFT", 90.0, 0.3, range(1, 11)))
+
+    stats = stint_stats(session)
+
+    assert abs(stats.iloc[0]["r2"] - 1.0) < 1e-9
+
+
+def test_stint_stats_r2_drops_with_scatter():
+    from core.tire_model import stint_stats
+
+    laps = stint_laps("VER", "SOFT", 90.0, 0.3, range(1, 11))
+    laps.loc[laps["TyreLife"] == 5, "LapTime"] += pd.to_timedelta(3.0, unit="s")
+    session = fake_session(laps)
+
+    stats = stint_stats(session)
+
+    r2 = float(stats.iloc[0]["r2"])
+    assert np.isfinite(r2)
+    assert r2 < 0.99
+
+
 def test_compound_offsets_relative_to_fastest():
     from core.tire_model import compound_offsets
 

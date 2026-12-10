@@ -100,23 +100,34 @@ def corner_breakdown(aligned: dict, corners: pd.DataFrame, window=WINDOW) -> pd.
     return pd.DataFrame(rows)
 
 
-def microsector_advantage(aligned: dict, n: int = 10) -> pd.DataFrame:
+def corner_advantage(aligned: dict, breakdown: pd.DataFrame) -> pd.DataFrame:
+    """Split the lap at corner apexes; label each sector with the faster driver."""
+    columns = ["seg", "start", "end", "adv_s", "faster"]
+    if breakdown is None or breakdown.empty:
+        return pd.DataFrame(columns=columns)
+
     grid = aligned["grid"]
-    edges = np.linspace(grid[0], grid[-1], n + 1)
-    ta = np.interp(edges, aligned["a"]["Distance"], aligned["a"]["Time"])
-    tb = np.interp(edges, aligned["b"]["Distance"], aligned["b"]["Time"])
-    adv = (tb[1:] - tb[:-1]) - (ta[1:] - ta[:-1])
+    lap_start, lap_end = float(grid[0]), float(grid[-1])
+    apexes = np.unique(breakdown["corner_distance"].to_numpy(dtype=float))
+    apexes = apexes[(apexes > lap_start) & (apexes < lap_end)]
+    edges = np.concatenate(([lap_start], apexes, [lap_end]))
+
+    delta = aligned["delta"]
+    timed = np.interp(edges, delta["Distance"], delta["Delta_s"])
+    adv = timed[1:] - timed[:-1]
+
     labels = []
-    for a in adv:
-        if a > TIE_TOLERANCE_S:
+    for value in adv:
+        if value > TIE_TOLERANCE_S:
             labels.append(aligned["driver_a"])
-        elif a < -TIE_TOLERANCE_S:
+        elif value < -TIE_TOLERANCE_S:
             labels.append(aligned["driver_b"])
         else:
             labels.append(np.nan)
+
     return pd.DataFrame(
         {
-            "seg": np.arange(1, n + 1),
+            "seg": np.arange(1, len(adv) + 1),
             "start": edges[:-1],
             "end": edges[1:],
             "adv_s": adv,

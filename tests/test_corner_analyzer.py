@@ -104,13 +104,25 @@ def test_ties_give_no_faster_driver():
     assert breakdown.iloc[0]["faster"] == "Tie"
 
 
-def test_microsector_advantage_selects_faster_segments():
-    from core.corner_analyzer import microsector_advantage
+def test_corner_advantage_splits_lap_at_corner_apexes():
+    from core.corner_analyzer import corner_advantage
 
     aligned = align()
+    breakdown = pd.DataFrame({"corner_distance": [150.0, 350.0]})
 
-    micro = microsector_advantage(aligned, n=5)
+    adv = corner_advantage(aligned, breakdown)
 
-    assert list(micro["faster"]) == ["B", "A", "B", "B", "B"]
-    assert np.all(micro.loc[micro["faster"] == "A", "adv_s"].to_numpy() > 0)
-    assert np.all(micro.loc[micro["faster"] == "B", "adv_s"].to_numpy() < 0)
+    assert list(adv["seg"]) == [1, 2, 3]
+    assert list(adv["start"]) == [0.0, 150.0, 350.0]
+    assert abs(float(adv["end"].iloc[-1]) - float(aligned["grid"][-1])) < 1e-9
+    assert list(adv["faster"]) == ["B", "A", "B"]
+    assert float(adv.loc[adv["faster"] == "A", "adv_s"].iloc[0]) > 0
+
+
+def test_corner_advantage_empty_breakdown_keeps_columns():
+    from core.corner_analyzer import corner_advantage
+
+    adv = corner_advantage(align(), pd.DataFrame(columns=["corner_distance"]))
+
+    assert adv.empty
+    assert list(adv.columns) == ["seg", "start", "end", "adv_s", "faster"]

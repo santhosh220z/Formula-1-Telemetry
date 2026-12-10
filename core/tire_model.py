@@ -11,6 +11,7 @@ _STATS_COLUMNS = (
     "base_s",
     "deg_slope_s_per_lap",
     "deg_total_s",
+    "r2",
 )
 
 
@@ -48,6 +49,11 @@ def stint_stats(session) -> pd.DataFrame:
         if n < _MIN_STINT_LAPS:
             continue
         slope, intercept = np.polyfit(group["TyreLife"], group["LapTime_s"], 1)
+        predicted = slope * group["TyreLife"].to_numpy(dtype=float) + intercept
+        actual = group["LapTime_s"].to_numpy(dtype=float)
+        ss_res = float(np.sum((actual - predicted) ** 2))
+        ss_tot = float(np.sum((actual - actual.mean()) ** 2))
+        r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 1.0
         rows.append(
             {
                 "driver": driver,
@@ -57,6 +63,7 @@ def stint_stats(session) -> pd.DataFrame:
                 "base_s": float(intercept),
                 "deg_slope_s_per_lap": float(slope),
                 "deg_total_s": float(slope * n),
+                "r2": float(r2),
             }
         )
     return pd.DataFrame(rows, columns=_STATS_COLUMNS)
