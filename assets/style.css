@@ -1,0 +1,528 @@
+:root {
+  color-scheme: dark;
+  --pit-bg: #0B0D10;
+  --pit-panel: #0E1116;
+  --pit-panel-2: #12151B;
+  --pit-line: #23262B;
+  --pit-text: #D7DADE;
+  --pit-muted: #8B9097;
+  --pit-accent: #FF1801;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--pit-bg);
+  color: var(--pit-text);
+  font-family: "Segoe UI", sans-serif;
+}
+
+#react-entry-point,
+.pw-page {
+  background: var(--pit-bg);
+  min-height: 100vh;
+}
+
+/* ---- App shell ---------------------------------------------------------- */
+
+.pw-shell {
+  display: flex;
+  align-items: stretch;
+  min-height: 100vh;
+}
+
+.pw-sidebar {
+  flex: 0 0 280px;
+  width: 280px;
+  background: var(--pit-panel);
+  border-right: 1px solid var(--pit-line);
+  padding: 18px 16px 40px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+
+.pw-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 18px 22px 70px;
+}
+
+h1, h2, h3 {
+  color: var(--pit-text);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.pw-sidebar h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+}
+
+.pw-caption {
+  color: var(--pit-muted);
+  font-size: 12px;
+  margin: 0 0 12px;
+}
+
+.pw-sidebar label,
+.pw-pickers label {
+  display: block;
+  margin: 12px 0 4px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pit-muted);
+}
+
+.pw-meta {
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--pit-muted);
+  margin-top: 10px;
+  min-height: 14px;
+}
+
+.pw-toggle {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--pit-text);
+}
+
+.pw-toggle label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.pw-hr {
+  border: none;
+  border-top: 1px solid var(--pit-line);
+  margin: 16px 0 12px;
+}
+
+.pw-status {
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--pit-muted);
+}
+
+.pw-status code {
+  color: var(--pit-text);
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  border-radius: 3px;
+  padding: 1px 5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Pickers / cards ---------------------------------------------------- */
+
+.pw-pickers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.pw-picker-col {
+  min-width: 0;
+}
+
+.pw-driver-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 4px 0 8px;
+}
+
+.pw-driver-card {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid var(--pit-line);
+  background: var(--pit-panel);
+  border-radius: 4px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.pw-driver-photo {
+  width: 72px;
+  height: 90px;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 3px;
+  background: var(--pit-panel-2);
+  flex: 0 0 auto;
+}
+
+.pw-driver-photo-missing {
+  width: 72px;
+  height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 1px solid var(--pit-line);
+  border-radius: 3px;
+  background: var(--pit-panel-2);
+  color: var(--pit-muted);
+  font-family: Consolas, monospace;
+  font-size: 18px;
+}
+
+.pw-driver-info {
+  min-width: 0;
+}
+
+.pw-driver-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pw-driver-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+
+.pw-driver-code {
+  font-family: Consolas, monospace;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+
+.pw-driver-tag {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--pit-muted);
+  border: 1px solid var(--pit-line);
+  border-radius: 2px;
+  padding: 2px 5px;
+}
+
+.pw-driver-name {
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.pw-driver-team {
+  margin-top: 2px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--pit-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Stats strip -------------------------------------------------------- */
+
+.pw-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  margin: 12px 0 2px;
+  background: var(--pit-line);
+  border: 1px solid var(--pit-line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.pw-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  background: var(--pit-panel);
+  min-width: 0;
+}
+
+.pw-stat-k {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--pit-muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pw-stat-v {
+  font-family: Consolas, monospace;
+  font-size: 18px;
+  line-height: 1.1;
+  color: var(--pit-text);
+  white-space: nowrap;
+}
+
+.pw-stat-v.accent {
+  color: var(--pit-accent);
+}
+
+/* ---- Sections / notes / errors ----------------------------------------- */
+
+.pw-section {
+  margin: 22px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--pit-line);
+  color: var(--pit-text);
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.pw-note {
+  color: var(--pit-muted);
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+
+.pw-error {
+  color: #FF6B5E;
+  background: rgba(255, 24, 1, 0.06);
+  border: 1px solid rgba(255, 24, 1, 0.35);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.pw-error .pw-error {
+  border: none;
+  padding: 0;
+  background: none;
+}
+
+.pw-auth-hint {
+  white-space: pre-wrap;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  color: var(--pit-muted);
+  margin: 8px 0 0;
+}
+
+/* ---- Layout rows -------------------------------------------------------- */
+
+.pw-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.pw-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pw-col-wide {
+  flex: 1.35 1 0;
+}
+
+/* ---- Tables ------------------------------------------------------------- */
+
+#corner-table,
+#stint-table {
+  overflow-x: auto;
+}
+
+.pw-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-family: Consolas, monospace;
+}
+
+.pw-table th {
+  text-align: left;
+  color: var(--pit-muted);
+  border-bottom: 1px solid var(--pit-line);
+  padding: 6px 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pw-table td {
+  border-bottom: 1px solid var(--pit-line);
+  padding: 5px 8px;
+  color: var(--pit-text);
+  white-space: nowrap;
+}
+
+.pw-table tr:hover td {
+  background: var(--pit-panel-2);
+}
+
+/* ---- Dash dropdown (react-select v1) ----------------------------------- */
+
+.Select-control {
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  border-radius: 4px;
+  color: var(--pit-text);
+  height: 36px;
+}
+
+.Select-menu-outer {
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  color: var(--pit-text);
+  z-index: 30;
+}
+
+.VirtualizedSelectOption {
+  background: transparent;
+  color: var(--pit-text);
+}
+
+.VirtualizedSelectFocusedOption {
+  background: #1B2027;
+}
+
+.Select--single > .Select-control .Select-value {
+  line-height: 34px;
+}
+
+.Select-value-label,
+.Select-placeholder,
+.Select-input > input {
+  color: var(--pit-text) !important;
+}
+
+.Select-placeholder {
+  color: var(--pit-muted) !important;
+}
+
+.Select-arrow {
+  border-color: var(--pit-muted) transparent transparent;
+}
+
+.Select-arrow-zone:hover > .Select-arrow {
+  border-top-color: var(--pit-text);
+}
+
+.is-focused:not(.is-open) > .Select-control {
+  border-color: var(--pit-accent);
+  box-shadow: none;
+}
+
+.Select.has-value.is-clearable.Select--single > .Select-control .Select-value {
+  padding-right: 30px;
+}
+
+/* ---- Dash slider (rc-slider) ------------------------------------------- */
+
+.rc-slider-rail {
+  background: var(--pit-line);
+}
+
+.rc-slider-track {
+  background: var(--pit-accent);
+}
+
+.rc-slider-handle {
+  border: 2px solid var(--pit-accent);
+  background: var(--pit-panel-2);
+  opacity: 1;
+}
+
+.rc-slider-handle:hover,
+.rc-slider-handle:focus,
+.rc-slider-handle:active {
+  border-color: var(--pit-accent);
+  box-shadow: 0 0 0 4px rgba(255, 24, 1, 0.18);
+}
+
+.rc-slider-dot {
+  background: var(--pit-panel-2);
+  border-color: var(--pit-line);
+}
+
+.rc-slider-dot-active {
+  border-color: var(--pit-accent);
+}
+
+.rc-slider-mark-text {
+  color: var(--pit-muted);
+  font-family: Consolas, monospace;
+  font-size: 10px;
+}
+
+.rc-slider-tooltip-inner {
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  color: var(--pit-text);
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  box-shadow: none;
+}
+
+.rc-slider-tooltip-arrow {
+  border-top-color: var(--pit-line);
+}
+
+/* ---- Plotly containers -------------------------------------------------- */
+
+.dash-graph {
+  background: transparent;
+}
+
+.js-plotly-plot .plotly .modebar {
+  background: transparent;
+}
+
+/* ---- Responsive --------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .pw-shell {
+    flex-direction: column;
+  }
+  .pw-sidebar {
+    position: static;
+    width: 100%;
+    flex-basis: auto;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--pit-line);
+  }
+  .pw-row {
+    flex-direction: column;
+  }
+  .pw-col,
+  .pw-col-wide {
+    width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .pw-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .pw-pickers,
+  .pw-driver-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+body * {
+  scrollbar-color: var(--pit-line) transparent;
+}
