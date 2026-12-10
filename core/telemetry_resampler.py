@@ -45,6 +45,28 @@ def time_at_distance(grid: np.ndarray, dist: np.ndarray, time: np.ndarray) -> np
     return np.interp(grid, dist, time)
 
 
+def values_at_distance(profile: pd.DataFrame, distance: float) -> dict:
+    """Interpolate X, Y, Speed, Throttle, Brake, Gear at a single distance point.
+
+    Falls back to the nearest sample when the requested point sits outside the
+    profile's distance range.
+    """
+    dist = profile["Distance"].to_numpy(dtype=float)
+    out = {"distance": float(distance)}
+    for col in ("X", "Y", "Speed", "Throttle", "Brake", "Gear"):
+        if col not in profile.columns:
+            out[col.lower()] = float("nan")
+            continue
+        values = profile[col].to_numpy(dtype=float)
+        mask = np.isfinite(values) & np.isfinite(dist)
+        if not mask.any():
+            out[col.lower()] = float("nan")
+            continue
+        v = np.interp(distance, dist[mask], values[mask])
+        out[col.lower()] = float(v)
+    return out
+
+
 def delta_time(
     grid: np.ndarray,
     dist_a: np.ndarray,
