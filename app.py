@@ -1,9 +1,10 @@
+import base64
 import datetime
-import html
-import io
 
+import dash
+from dash import dcc, html, Input, Output, no_update
 import pandas as pd
-import streamlit as st
+import plotly.graph_objects as go
 
 from components import theme
 from components.stint_plots import stint_evolution_figure
@@ -11,15 +12,8 @@ from components.tables import corner_frame, stint_frame, winner_cells
 from components.telemetry_plots import telemetry_figure
 from components.track_map import track_map_figure
 from core import session_manager, telemetry_resampler
+from core.telemetry_resampler import values_at_distance
 from core.summary import lap_summary
-
-st.set_page_config(page_title="Pit Wall Telemetry", layout="wide")
-
-try:
-    css = open("style.css", encoding="utf-8").read()
-    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
-except OSError:
-    st.warning("style.css missing; falling back to default theme.")
 
 SESSION_LABELS = {
     "Q": "Qualifying", "R": "Race",
@@ -27,85 +21,64 @@ SESSION_LABELS = {
     "FP1": "Practice 1", "FP2": "Practice 2", "FP3": "Practice 3",
 }
 
+app = dash.Dash(__name__, suppress_callback_exceptions=True)
+app.title = "Pit Wall Telemetry"
 
-@st.cache_data(show_spinner="Loading race calendar…")
-def _events(year: int) -> list:
-    return session_manager.available_events(year)
-
-
-@st.cache_data(show_spinner=False)
-def _sessions(year: int, event: str) -> list:
-    return session_manager.available_sessions(year, event)
-
-
-@st.cache_data(show_spinner=False)
-def _event_meta(year: int, event: str) -> dict:
-    return session_manager.event_summary(year, event)
+# Module-level caches replace st.cache_resource / st.cache_data. The dev server
+# runs in one process, so plain dicts give us the same effect: sessions are
+# loaded once and analysis artifacts are keyed on (year, event, code, drivers,
+# laps) so dragging the follow slider only re-renders figures.
+_SESSION_CACHE: dict = {}
+_CANDIDATES_CACHE: dict = {}
+_ANALYSIS_CACHE: dict = {}
+_STINT_CACHE: dict = {}
 
 
-@st.cache_resource(show_spinner="Fetching session from F1 live timing (first load can take a minute)…")
-def _session(year: int, event: str, code: str):
-    return session_manager.load_session(year, event, code)
+def _cached_session(year, event, code):
+    key = (year, event, code)
+    session = _SESSION_CACHE.get(key)
+    if session is None:
+        session = session_manager.load_session(year, event, code)
+        _SESSION_CACHE[key] = session
+    return session
 
 
-@st.cache_data(show_spinner=False)
-def _drivers(year: int, event: str, code: str) -> pd.DataFrame:
-    return session_manager.driver_candidates(_session(year, event, code))
+def _cached_candidates(year, event, code):
+    key = (year, event, code)
+    candidates = _CANDIDATES_CACHE.get(key)
+    if candidates is None:
+        candidates = session_manager.driver_candidates(_cached_session(year, event, code))
+        _CANDIDATES_CACHE[key] = candidates
+    return candidates
 
 
-@st.cache_data(show_spinner=False)
-def _circuit(year: int, event: str, code: str):
-    return session_manager.get_circuit_info(_session(year, event, code))
+def _resolve_lap(session, lap_label, driver):
+    if lap_label in (None, "fastest"):
+        return session_manager.best_lap(session, driver)
+    laps = session_manager.laps_of(session, driver)
+    match = laps[laps["LapNumber"] == int(lap_label)]
+    if match.empty:
+        raise ValueError(f"Lap {lap_label} has no valid time for {driver}")
+    return match.iloc[0]
 
 
-@st.cache_data(show_spinner=False)
-def _lap_list(year: int, event: str, code: str, driver: str) -> pd.DataFrame:
-    laps = session_manager.laps_of(_session(year, event, code), driver)
-    return pd.DataFrame(
-        {
-            "lap": laps["LapNumber"].to_numpy(dtype=int),
-            "time_s": laps["LapTime"].dt.total_seconds().to_numpy(),
-        }
-    )
+def _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b):
+    key = (year, event, code, driver_a, driver_b, str(lap_a), str(lap_b))
+    bundle = _ANALYSIS_CACHE.get(key)
+    if bundle is not None:
+        return bundle
 
-
-@st.cache_data(show_spinner=False)
-def _stints(year: int, event: str, code: str):
-    from core import tire_model
-
-    session = _session(year, event, code)
-    stats, offsets = tire_model.stint_degradation(session)
-    return stats, offsets, tire_model.valid_laps(session)
-
-
-@st.cache_data(show_spinner="Aligning telemetry on the distance grid…")
-def _analysis(year: int, event: str, code: str, driver_a: str, driver_b: str, lap_a: str, lap_b: str) -> dict:
-    session = _session(year, event, code)
-
-    def resolve(lap_label: str, driver: str):
-        number = session_manager.parse_lap_label(lap_label)
-        if number is None:
-            return session_manager.best_lap(session, driver)
-        laps = session_manager.laps_of(session, driver)
-        match = laps[laps["LapNumber"] == number]
-        if match.empty:
-            raise ValueError(f"Lap {number} has no valid time for {driver}")
-        return match.iloc[0]
-
-    lap_obj_a = resolve(lap_a, driver_a)
-    lap_obj_b = resolve(lap_b, driver_b)
+    session = _cached_session(year, event, code)
+    lap_obj_a = _resolve_lap(session, lap_a, driver_a)
+    lap_obj_b = _resolve_lap(session, lap_b, driver_b)
     aligned = telemetry_resampler.build_aligned_telemetry(
         session, driver_a, driver_b, lap_a=lap_obj_a, lap_b=lap_obj_b
     )
-    lap_times = {
-        "a": float(lap_obj_a["LapTime"].total_seconds()),
-        "b": float(lap_obj_b["LapTime"].total_seconds()),
-    }
+    lap_time_a = float(lap_obj_a["LapTime"].total_seconds())
+    lap_time_b = float(lap_obj_b["LapTime"].total_seconds())
 
-    from core import corner_analyzer
-
-    corners_df, rotation = _circuit(year, event, code)
-    candidates = _drivers(year, event, code)
+    corners_df, rotation = session_manager.get_circuit_info(session)
+    candidates = _cached_candidates(year, event, code)
     color_a = str(candidates.loc[driver_a, "color"])
     color_b = str(candidates.loc[driver_b, "color"])
     if driver_a == driver_b:
@@ -113,400 +86,605 @@ def _analysis(year: int, event: str, code: str, driver_a: str, driver_b: str, la
         color_b = theme.variant(base)
     aligned["colors"] = {"a": color_a, "b": color_b}
 
+    from core import corner_analyzer
+
     breakdown = corner_analyzer.corner_breakdown(aligned, corners_df)
     sectors = corner_analyzer.corner_advantage(aligned, breakdown)
-
-    return {
+    bundle = {
         "aligned": aligned,
-        "corners_df": corners_df,
-        "rotation": float(rotation) if rotation is not None else 0.0,
         "breakdown": breakdown,
         "sectors": sectors,
-        "summary": lap_summary(aligned, lap_times["a"], lap_times["b"]),
+        "corners_df": corners_df,
+        "rotation": float(rotation) if rotation is not None else 0.0,
+        "lap_times": {"a": lap_time_a, "b": lap_time_b},
+        "summary": lap_summary(aligned, lap_time_a, lap_time_b),
     }
+    _ANALYSIS_CACHE[key] = bundle
+    return bundle
 
 
-def _format_lap(seconds: float) -> str:
-    minutes = int(seconds // 60)
-    return f"{minutes}:{seconds % 60:04.1f}"
+def _cached_stints(year, event, code):
+    key = (year, event, code)
+    data = _STINT_CACHE.get(key)
+    if data is None:
+        from core import tire_model
+
+        session = _cached_session(year, event, code)
+        stats, offsets = tire_model.stint_degradation(session)
+        data = (stats, offsets, tire_model.valid_laps(session))
+        _STINT_CACHE[key] = data
+    return data
 
 
-def _format_lap_precise(seconds: float) -> str:
+def _fmt_lap_precise(seconds: float) -> str:
     minutes = int(seconds // 60)
     return f"{minutes}:{seconds % 60:06.3f}"
 
 
-def _stats_strip(data: dict) -> str:
-    summary = data["summary"].set_index("driver")
-    aligned = data["aligned"]
-    driver_a, driver_b = aligned["driver_a"], aligned["driver_b"]
-    row_a, row_b = summary.loc[driver_a], summary.loc[driver_b]
-    delta = data["summary"].attrs.get("delta_s", float("nan"))
-    delta_text = "n/a" if pd.isna(delta) else f"{delta:+.3f} s"
-    speed_a = "n/a" if pd.isna(row_a["top_speed_kmh"]) else f"{row_a['top_speed_kmh']:.0f} km/h"
-    speed_b = "n/a" if pd.isna(row_b["top_speed_kmh"]) else f"{row_b['top_speed_kmh']:.0f} km/h"
-    cells = [
-        (f"{driver_a} lap", _format_lap_precise(row_a["lap_time_s"]), ""),
-        (f"{driver_b} lap", _format_lap_precise(row_b["lap_time_s"]), ""),
-        ("Lap delta (B-A)", delta_text, "accent"),
-        (f"{driver_a} top speed", speed_a, ""),
-        (f"{driver_b} top speed", speed_b, ""),
-    ]
-    parts = []
-    for label, value, style_class in cells:
-        class_name = f"pw-stat-v {style_class}".strip()
-        parts.append(
-            f'<div class="pw-stat"><span class="pw-stat-k">{html.escape(label)}</span>'
-            f'<span class="{class_name}">{html.escape(value)}</span></div>'
+def _auth_hint(detail: str) -> str:
+    text = str(detail).lower()
+    tokens = (
+        "datanotloadederror",
+        "sessionnotavailableerror",
+        "no data for this session",
+        "has not been loaded yet",
+        "failed to load",
+    )
+    if not any(token in text for token in tokens):
+        return ""
+    return (
+        "F1 now requires an F1 TV subscription to serve timing and telemetry data. "
+        "Sign in once with your F1 TV account:\n\n"
+        "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate\n\n"
+        "The stored login lasts about four days; after that run the command again. "
+        "An active F1 TV Access, Pro or Premium plan is required."
+    )
+
+
+def _error(message, exc=None):
+    children = [html.Div(message, className="pw-error")]
+    hint = _auth_hint(exc if exc is not None else message)
+    if hint:
+        children.append(html.Pre(hint, className="pw-auth-hint"))
+    return html.Div(children)
+
+
+def _empty_figure(message: str = ""):
+    fig = go.Figure()
+    fig.update_layout(
+        paper_bgcolor=theme.PANEL_BG,
+        plot_bgcolor=theme.PANEL_BG,
+        font=dict(color=theme.MUTED),
+        xaxis=dict(visible=False),
+        yaxis=dict(visible=False),
+        margin=dict(l=10, r=10, t=10, b=10),
+    )
+    if message:
+        fig.add_annotation(
+            text=message, showarrow=False, x=0.5, y=0.5,
+            xref="paper", yref="paper", font=dict(color=theme.MUTED, size=14),
         )
-    return f'<div class="pw-stats">{"".join(parts)}</div>'
+    return fig
 
 
-def _driver_card(year: int, event: str, session_code: str, code: str, row: pd.Series, tag: str) -> None:
-    name = row["name"] if pd.notna(row["name"]) and str(row["name"]).strip() else code
-    team = row["team"] if pd.notna(row["team"]) else ""
-    color = row.get("color", "#8B9097")
-    if pd.isna(color):
-        color = "#8B9097"
-    session = _session(year, event, session_code)
-    image_bytes = session_manager.download_driver_headshot(session, code, year, event)
-    image = io.BytesIO(image_bytes) if image_bytes else None
+app.layout = html.Div(
+    className="pw-page",
+    children=[
+        dcc.Location(id="url", refresh=False),
 
-    with st.container(key=f"driver-card-{tag.lower()}"):
-        photo_col, info_col = st.columns([1, 2], gap="small", vertical_alignment="center")
-        with photo_col:
-            if image:
-                st.image(image, width=96, alt=f"Portrait of {name}")
-            else:
-                st.markdown(
-                    f'<div class="pw-driver-photo-missing">{html.escape(code)}</div>',
-                    unsafe_allow_html=True,
-                )
-        with info_col:
-            st.markdown(
-                f'<div class="pw-driver-info">'
-                f'<div class="pw-driver-top">'
-                f'<span class="pw-driver-dot" style="background:{html.escape(str(color))};"></span>'
-                f'<span class="pw-driver-code">{html.escape(code)}</span>'
-                f'<span class="pw-driver-tag">{tag}</span>'
-                f'</div>'
-                f'<div class="pw-driver-name">{html.escape(str(name))}</div>'
-                f'<div class="pw-driver-team">{html.escape(str(team))}</div>'
-                f'</div>',
-                unsafe_allow_html=True,
-            )
+        html.Div(
+            className="pw-shell",
+            children=[
+                # Sidebar
+                html.Div(
+                    className="pw-sidebar",
+                    children=[
+                        html.H2("Pit Wall Telemetry"),
+                        html.Div("Telemetry comparison console", className="pw-caption"),
+                        html.Label("Season"),
+                        dcc.Dropdown(id="season-year", clearable=False),
+                        html.Label("Grand Prix"),
+                        dcc.Dropdown(id="gp-select", clearable=False),
+                        html.Label("Session"),
+                        dcc.Dropdown(id="session-select", clearable=False),
+                        html.Div(id="event-meta", className="pw-meta"),
+                        dcc.Checklist(
+                            id="corner-guides",
+                            options=[{"label": " Corner guides", "value": "on"}],
+                            value=["on"],
+                            className="pw-toggle",
+                        ),
+                        html.Hr(className="pw-hr"),
+                        html.Div(className="pw-status", children=[
+                            html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
+                            html.Br(),
+                            "F1 gates telemetry behind an F1 TV account. Sign in once; "
+                            "then streams come from the API or disk cache.",
+                        ]),
+                    ],
+                ),
 
-
-_AUTH_HINT_TOKENS = (
-    "datanotloadederror",
-    "sessionnotavailableerror",
-    "no data for this session",
-    "has not been loaded yet",
-    "failed to load",
+                # Main view
+                html.Div(
+                    className="pw-main",
+                    children=[
+                        html.Div(className="pw-pickers", children=[
+                            html.Div(className="pw-picker-col", children=[
+                                html.Label("Driver A"),
+                                dcc.Dropdown(id="driver-a", clearable=False),
+                                html.Label("Driver B"),
+                                dcc.Dropdown(id="driver-b", clearable=False),
+                            ]),
+                            html.Div(className="pw-picker-col", children=[
+                                html.Label("Lap A"),
+                                dcc.Dropdown(id="lap-a", clearable=False),
+                                html.Label("Lap B"),
+                                dcc.Dropdown(id="lap-b", clearable=False),
+                            ]),
+                        ]),
+                        html.Div(id="driver-cards"),
+                        html.Div(id="stats-strip"),
+                        html.H3("Synced telemetry", className="pw-section"),
+                        dcc.Markdown("Zoom or pan any trace; every viewport moves together on the shared distance axis.", className="pw-note"),
+                        dcc.Graph(id="telemetry-chart", config={"displayModeBar": False}),
+                        html.H3("Lap position", className="pw-section"),
+                        dcc.Slider(
+                            id="follow-slider",
+                            min=0, max=1, step=1, value=0,
+                            marks={},
+                            tooltip={"placement": "bottom", "always_visible": False},
+                        ),
+                        html.Div(id="pos-readout", className="pw-note"),
+                        html.Div(className="pw-row", children=[
+                            html.Div(className="pw-col", children=[
+                                html.H3("Track & advantage", className="pw-section"),
+                                dcc.Markdown("Segment colors: the faster driver in each corner-to-corner sector. Hover for the margin.", className="pw-note"),
+                                dcc.Graph(id="track-map", config={"displayModeBar": False}),
+                            ]),
+                            html.Div(className="pw-col pw-col-wide", children=[
+                                html.H3("Corner breakdown", className="pw-section"),
+                                dcc.Markdown("Per corner: minimum speed, braking onset, throttle pick-up and the local time cost.", className="pw-note"),
+                                html.Div(id="corner-table"),
+                                dcc.Download(id="download-corner-csv"),
+                            ]),
+                        ]),
+                        html.H3("Tyre stints", className="pw-section"),
+                        dcc.Markdown("Dots carry compound color; a ring marks the first lap on a new set. Dotted lines are per-stint linear fits.", className="pw-note"),
+                        html.Div(className="pw-row", children=[
+                            html.Div(className="pw-col pw-col-wide", children=[
+                                dcc.Graph(id="stint-chart", config={"displayModeBar": False}),
+                            ]),
+                            html.Div(className="pw-col", children=[
+                                html.Div(id="stint-table"),
+                                dcc.Download(id="download-stint-csv"),
+                                html.Div(id="compound-offset-caption"),
+                            ]),
+                        ]),
+                    ],
+                ),
+            ],
+        ),
+    ],
 )
 
 
-def _auth_hint(detail: str) -> None:
-    text = detail.lower()
-    if not any(token in text for token in _AUTH_HINT_TOKENS):
-        return
-    st.info(
-        "F1 now requires an F1 TV subscription to serve timing and telemetry data. "
-        "Sign in once with your F1 TV account:\n\n"
-        "`venv\\Scripts\\python -m fastf1 auth f1tv --authenticate`\n\n"
-        "The stored login lasts about four days; after that run the command again. "
-        "An active F1 TV Access, Pro or Premium plan is required. Reload the page "
-        "after signing in; the first load may still take a minute."
+@app.callback(
+    Output("season-year", "options"),
+    Output("season-year", "value"),
+    Input("url", "pathname"),
+    prevent_initial_call=False,
+)
+def _load_years(_):
+    years = list(range(datetime.date.today().year, 2019, -1))
+    return [{"label": str(y), "value": y} for y in years], years[0]
+
+
+@app.callback(
+    Output("gp-select", "options"),
+    Output("gp-select", "value"),
+    Input("season-year", "value"),
+    prevent_initial_call=True,
+)
+def _load_events(year):
+    try:
+        events = session_manager.available_events(year)
+    except Exception:
+        return [], None
+    if not events:
+        return [], None
+    return [{"label": e, "value": e} for e in events], events[0]
+
+
+@app.callback(
+    Output("session-select", "options"),
+    Output("session-select", "value"),
+    Output("event-meta", "children"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    prevent_initial_call=True,
+)
+def _load_sessions(year, event):
+    if not year or not event:
+        return [], None, ""
+    try:
+        codes = session_manager.available_sessions(year, event)
+    except Exception:
+        codes = ["FP1", "FP2", "FP3", "Q", "R"]
+    meta = ""
+    try:
+        m = session_manager.event_summary(year, event)
+        parts = []
+        if m.get("round"):
+            parts.append(f"Round {m['round']}")
+        if m.get("location"):
+            parts.append(m["location"])
+        if m.get("date"):
+            parts.append(m["date"])
+        meta = " \u00b7 ".join(parts)
+    except Exception:
+        pass
+    return (
+        [{"label": SESSION_LABELS.get(c, c), "value": c} for c in codes],
+        codes[0] if codes else None,
+        meta,
     )
 
 
-def _section(title: str):
-    st.markdown(f'<div class="pw-section">{title}</div>', unsafe_allow_html=True)
-
-
-def _winner_style(frame, breakdown):
-    markers = winner_cells(frame, breakdown)
-    css = markers.replace({"winner": f"color: {theme.ACCENT}; font-weight: 600;"})
-    return frame.style.apply(lambda _: css, axis=None)
-
-
-def _table_height(rows: int) -> int:
-    return min(700, 80 + 35 * max(rows, 1))
-
-
-def _main_view(triple: dict):
-    year, event, code = triple["year"], triple["event"], triple["code"]
+@app.callback(
+    Output("driver-a", "options"),
+    Output("driver-a", "value"),
+    Output("driver-b", "options"),
+    Output("driver-b", "value"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    prevent_initial_call=True,
+)
+def _load_drivers(year, event, code):
+    if not (year and event and code):
+        return [], None, [], None
     try:
-        candidates = _drivers(year, event, code)
-    except Exception as exc:
-        _auth_hint(f"{type(exc).__name__}: {exc}")
-        st.error(f"Session load failed: {exc}")
-        return
-
+        candidates = _cached_candidates(year, event, code)
+    except Exception:
+        return [], None, [], None
     if len(candidates) < 2:
-        st.error("This session does not have two drivers with recorded telemetry.")
-        return
+        return [], None, [], None
 
+    codes = list(candidates.index)
+    options = [
+        {"label": f"{c} \u2014 {candidates.loc[c, 'name']}", "value": c} for c in codes
+    ]
+    return options, codes[0], options, codes[1]
+
+
+@app.callback(
+    Output("driver-cards", "children"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    Input("driver-a", "value"),
+    Input("driver-b", "value"),
+    prevent_initial_call=True,
+)
+def _render_driver_cards(year, event, code, driver_a, driver_b):
+    if not (year and event and code and driver_a and driver_b):
+        return html.Div()
     try:
-        has_timing = session_manager.has_timing_data(_session(year, event, code))
+        session = _cached_session(year, event, code)
+        candidates = _cached_candidates(year, event, code)
     except Exception as exc:
-        _auth_hint(f"{type(exc).__name__}: {exc}")
-        st.error(f"Lap timing data is unavailable for this session: {exc}")
-        return
-    if not has_timing:
-        _auth_hint("timing data has not been loaded yet")
-        st.error("This session loaded without lap timing data, so no telemetry comparison is possible.")
-        return
+        return _error(f"Session load failed: {exc}", exc)
 
-    key_ctx = f"{year}-{event}-{code}"
-    params = st.query_params
-    col_a, col_b = st.columns(2, gap="small")
-    with col_a:
-        driver_a = st.selectbox(
-            "Driver A", candidates.index,
-            index=_restore_index(params, "drv_a", list(candidates.index)),
-            key=f"driver-a-{key_ctx}",
-        )
-    with col_b:
-        driver_b = st.selectbox(
-            "Driver B", candidates.index,
-            index=_restore_index(params, "drv_b", list(candidates.index), 1),
-            key=f"driver-b-{key_ctx}",
-        )
-    if driver_a == driver_b:
-        st.info("Same driver on both sides: this compares two of their laps against each other.")
-
-    with col_a:
-        _driver_card(year, event, code, driver_a, candidates.loc[driver_a], "A")
-    with col_b:
-        _driver_card(year, event, code, driver_b, candidates.loc[driver_b], "B")
-
-    try:
-        laps_a = _lap_list(year, event, code, driver_a)
-        laps_b = _lap_list(year, event, code, driver_b)
-    except Exception as exc:
-        _auth_hint(f"{type(exc).__name__}: {exc}")
-        st.error(f"Lap metadata failed: {exc}")
-        return
-
-    if laps_a.empty or laps_b.empty:
-        missing = driver_a if laps_a.empty else driver_b
-        st.warning(f"{missing} has no timed laps in this session; pick another driver to compare.")
-        return
-
-    options_a = ["Fastest (default)"] + [f"Lap {int(n)} · {_format_lap(t)}" for n, t in zip(laps_a["lap"], laps_a["time_s"])]
-    options_b = ["Fastest (default)"] + [f"Lap {int(n)} · {_format_lap(t)}" for n, t in zip(laps_b["lap"], laps_b["time_s"])]
-    with col_a:
-        lap_a = st.selectbox("Lap A", options_a, index=_restore_index(params, "lap_a", options_a), key=f"lap-a-{key_ctx}-{driver_a}-a")
-    with col_b:
-        lap_b = st.selectbox("Lap B", options_b, index=_restore_index(params, "lap_b", options_b), key=f"lap-b-{key_ctx}-{driver_b}-b")
-
-    if driver_a == driver_b and lap_a == lap_b:
-        st.warning("Lap A and Lap B are the same lap; pick two different laps for a same-driver comparison.")
-        return
-
-    st.query_params.update(
-        year=str(year), gp=event, code=code,
-        drv_a=driver_a, drv_b=driver_b, lap_a=lap_a, lap_b=lap_b,
-    )
-
-    with st.spinner("Composing analysis…"):
+    def card(driver_code, tag):
+        if driver_code not in candidates.index:
+            return html.Div()
+        row = candidates.loc[driver_code]
+        name = row["name"] if pd.notna(row["name"]) and str(row["name"]).strip() else driver_code
+        team = row["team"] if pd.notna(row["team"]) else ""
+        color = row.get("color", "#8B9097")
+        if pd.isna(color):
+            color = "#8B9097"
+        photo = None
         try:
-            data = _analysis(year, event, code, driver_a, driver_b, lap_a, lap_b)
-        except Exception as exc:
-            _auth_hint(f"{type(exc).__name__}: {exc}")
-            st.error(f"Analysis failed on this session: {exc}. Try different drivers, laps, or clear .fastf1_cache if data looks stale.")
-            return
+            image_bytes = session_manager.download_driver_headshot(session, driver_code, year, event)
+        except Exception:
+            image_bytes = None
+        if image_bytes:
+            src = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
+            photo = html.Img(src=src, width=96, alt=f"Portrait of {name}", className="pw-driver-photo")
+        return html.Div(
+            className="pw-driver-card",
+            children=[
+                photo if photo is not None else html.Div(driver_code, className="pw-driver-photo-missing"),
+                html.Div(className="pw-driver-info", children=[
+                    html.Div(className="pw-driver-top", children=[
+                        html.Span(className="pw-driver-dot", style={"background": color}),
+                        html.Span(driver_code, className="pw-driver-code"),
+                        html.Span(tag, className="pw-driver-tag"),
+                    ]),
+                    html.Div(name, className="pw-driver-name"),
+                    html.Div(team, className="pw-driver-team"),
+                ]),
+            ],
+        )
 
-    colors = data["aligned"].get("colors", {"a": "#8B9097", "b": "#8B9097"})
-    pair_ctx = f"{key_ctx}-{driver_a}-{driver_b}"
-    corner_state = st.session_state.get(f"corner-table-{pair_ctx}")
-    selected_rows = []
-    if isinstance(corner_state, dict):
-        selected_rows = (corner_state.get("selection") or {}).get("rows", [])
-    selected_corner = (
-        data["breakdown"].iloc[selected_rows[0]]
-        if selected_rows and selected_rows[0] < len(data["breakdown"])
-        else None
-    )
-    highlight = float(selected_corner["corner_distance"]) if selected_corner is not None else None
-    guides = data["breakdown"] if triple.get("guides", True) else None
-    head = f"""
-    <div class="pw-head">
-      <div class="pw-event">{event} &middot; {SESSION_LABELS.get(code, code)} {year}</div>
-      <div class="pw-meta">delta = B minus A &middot; positive means driver A faster at that point in the lap</div>
-    </div>
-    <div style="display:flex; gap:10px; margin:10px 0 2px 0;">
-      <span class="pw-chip"><span class="pw-dot" style="background:{colors['a']};"></span>{driver_a}<span class="pw-tag">A</span></span>
-      <span class="pw-chip"><span class="pw-dot" style="background:{colors['b']};"></span>{driver_b}<span class="pw-tag">B</span></span>
-    </div>
-    """
-    st.markdown(head, unsafe_allow_html=True)
-    st.markdown(_stats_strip(data), unsafe_allow_html=True)
-
-    _section("Synced telemetry")
-    st.markdown('<div class="pw-note">Zoom or pan any trace; every viewport moves together on the shared distance axis.</div>', unsafe_allow_html=True)
-    st.plotly_chart(
-        telemetry_figure(data["aligned"], corners=guides, highlight=highlight),
-        width="stretch", config={"displayModeBar": False},
+    return html.Div(
+        className="pw-driver-cards",
+        children=[card(driver_a, "A"), card(driver_b, "B")],
     )
 
-    map_col, table_col = st.columns([5, 7], gap="small")
-    with map_col:
-        _section("Track &amp; advantage")
-        st.markdown('<div class="pw-note">Segment colors: the faster driver in each corner-to-corner sector. Hover for the margin.</div>', unsafe_allow_html=True)
-        st.plotly_chart(
-            track_map_figure(
-                data["aligned"], data["corners_df"], data["rotation"],
-                data["sectors"], highlight_distance=highlight,
-            ),
-            width="stretch", config={"displayModeBar": False},
-        )
-    with table_col:
-        _section("Corner breakdown")
-        st.markdown('<div class="pw-note">Per corner: minimum speed, braking onset, throttle pick-up and the local time cost. Select a row to focus it on the map and telemetry.</div>', unsafe_allow_html=True)
-        corner_view = corner_frame(data["breakdown"])
-        st.dataframe(
-            _winner_style(corner_view, data["breakdown"]),
-            hide_index=True,
-            height=_table_height(len(corner_view)),
-            key=f"corner-table-{pair_ctx}",
-            on_select="rerun",
-            selection_mode="single-row",
-        )
-        st.download_button(
-            "Download corner CSV",
-            corner_view.to_csv(index=False).encode("utf-8"),
-            file_name=f"corners-{year}-{code}.csv",
-            mime="text/csv",
-            key=f"corner-csv-{pair_ctx}",
-        )
 
-    _section("Tyre stints")
-    st.markdown('<div class="pw-note">Dots carry compound color; a ring marks the first lap on a new set. Dotted lines are per-stint linear fits.</div>', unsafe_allow_html=True)
+@app.callback(
+    Output("lap-a", "options"),
+    Output("lap-a", "value"),
+    Output("lap-b", "options"),
+    Output("lap-b", "value"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    Input("driver-a", "value"),
+    Input("driver-b", "value"),
+    prevent_initial_call=True,
+)
+def _build_lap_options(year, event, code, driver_a, driver_b):
+    if not (year and event and code and driver_a and driver_b):
+        return [], None, [], None
     try:
-        all_stats, offsets, all_laps = _stints(year, event, code)
+        session = _cached_session(year, event, code)
+        laps_a = session_manager.laps_of(session, driver_a)
+        laps_b = session_manager.laps_of(session, driver_b)
+    except Exception:
+        return [], None, [], None
+
+    def options_for(laps):
+        if laps.empty:
+            return [], None
+        opts = [{"label": "Fastest (default)", "value": "fastest"}]
+        opts += [
+            {"label": f"Lap {int(n)} \u00b7 {_fmt_lap_precise(float(t.total_seconds()))}", "value": int(n)}
+            for n, t in zip(laps["LapNumber"], laps["LapTime"])
+            if pd.notna(t)
+        ]
+        return opts, opts[0]["value"]
+
+    opts_a, val_a = options_for(laps_a)
+    opts_b, val_b = options_for(laps_b)
+    return opts_a, val_a, opts_b, val_b
+
+
+@app.callback(
+    Output("telemetry-chart", "figure"),
+    Output("track-map", "figure"),
+    Output("stats-strip", "children"),
+    Output("pos-readout", "children"),
+    Output("follow-slider", "min"),
+    Output("follow-slider", "max"),
+    Output("follow-slider", "value"),
+    Output("follow-slider", "marks"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    Input("driver-a", "value"),
+    Input("driver-b", "value"),
+    Input("lap-a", "value"),
+    Input("lap-b", "value"),
+    Input("follow-slider", "value"),
+    Input("corner-guides", "value"),
+    prevent_initial_call=True,
+)
+def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_dist, guides):
+    if not (year and event and code and driver_a and driver_b):
+        empty = _empty_figure("Pick a season, Grand Prix, session and two drivers.")
+        return empty, empty, html.Div("Select drivers and laps."), "", 0, 1, 0, {}
+
+    if driver_a == driver_b and str(lap_a) == str(lap_b):
+        empty = _empty_figure("Same driver on both sides \u2014 pick two different laps.")
+        return (
+            empty, empty,
+            html.Div("Same driver on both sides: pick two different laps to compare a driver against themselves."),
+            "", 0, 1, 0, {},
+        )
+
+    try:
+        if not session_manager.has_timing_data(_cached_session(year, event, code)):
+            empty = _empty_figure("This session has no lap timing data.")
+            return (
+                empty, empty,
+                _error("This session loaded without lap timing data, so no telemetry comparison is possible.",
+                       "timing data has not been loaded yet"),
+                "", 0, 1, 0, {},
+            )
     except Exception as exc:
-        _auth_hint(f"{type(exc).__name__}: {exc}")
-        st.warning(f"Stint model unavailable: {exc}")
-        all_stats, offsets, all_laps = pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        empty = _empty_figure("Lap timing data unavailable.")
+        return empty, empty, _error(f"Lap timing data unavailable: {exc}", exc), "", 0, 1, 0, {}
+
+    try:
+        bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
+    except Exception as exc:
+        empty = _empty_figure("Analysis failed for this driver/lap pair.")
+        return (
+            empty, empty,
+            _error(f"Analysis failed: {exc}. Try different drivers or laps, or clear .fastf1_cache if data looks stale.", exc),
+            "", 0, 1, 0, {},
+        )
+
+    aligned = bundle["aligned"]
+    breakdown = bundle["breakdown"]
+    grid = aligned["grid"]
+    dist_min, dist_max = float(grid[0]), float(grid[-1])
+
+    marks = {}
+    if dist_max > dist_min:
+        step = max(1, int((dist_max - dist_min) // 10))
+        marks = {d: f"{d}" for d in range(int(dist_min), int(dist_max) + 1, step)}
+
+    fd = follow_dist if follow_dist is not None else dist_min
+    fd = max(dist_min, min(dist_max, float(fd)))
+
+    telemetry_fig = telemetry_figure(
+        aligned,
+        corners=breakdown if "on" in (guides or []) else None,
+        highlight=None,
+        follow_distance=fd,
+    )
+    track_fig = track_map_figure(
+        aligned, bundle["corners_df"], bundle["rotation"],
+        bundle["sectors"], highlight_distance=None, follow_distance=fd,
+    )
+
+    lap_times = bundle["lap_times"]
+    summary = bundle["summary"].set_index("driver")
+    row_a, row_b = summary.loc[driver_a], summary.loc[driver_b]
+    delta = lap_times["b"] - lap_times["a"]
+    speed_a = "n/a" if pd.isna(row_a["top_speed_kmh"]) else f"{row_a['top_speed_kmh']:.0f} km/h"
+    speed_b = "n/a" if pd.isna(row_b["top_speed_kmh"]) else f"{row_b['top_speed_kmh']:.0f} km/h"
+
+    stats = html.Div(
+        className="pw-stats",
+        children=[
+            html.Div(className="pw-stat", children=[
+                html.Span(f"{driver_a} lap", className="pw-stat-k"),
+                html.Span(_fmt_lap_precise(lap_times["a"]), className="pw-stat-v"),
+            ]),
+            html.Div(className="pw-stat", children=[
+                html.Span(f"{driver_b} lap", className="pw-stat-k"),
+                html.Span(_fmt_lap_precise(lap_times["b"]), className="pw-stat-v"),
+            ]),
+            html.Div(className="pw-stat", children=[
+                html.Span("Lap delta (B-A)", className="pw-stat-k"),
+                html.Span(f"{delta:+.3f} s", className="pw-stat-v accent"),
+            ]),
+            html.Div(className="pw-stat", children=[
+                html.Span(f"{driver_a} top speed", className="pw-stat-k"),
+                html.Span(speed_a, className="pw-stat-v"),
+            ]),
+            html.Div(className="pw-stat", children=[
+                html.Span(f"{driver_b} top speed", className="pw-stat-k"),
+                html.Span(speed_b, className="pw-stat-v"),
+            ]),
+        ],
+    )
+
+    pos = values_at_distance(aligned["a"], fd)
+    readout = html.Div(
+        className="pw-note",
+        children=[
+            f"Position: {fd:.0f} m \u00b7 "
+            f"Speed {pos['speed']:.0f} km/h \u00b7 "
+            f"Gear {pos['gear']:.0f} \u00b7 "
+            f"Throttle {pos['throttle']:.0f}% \u00b7 "
+            f"Brake {pos['brake']:.0f}%",
+        ],
+    )
+
+    return telemetry_fig, track_fig, stats, readout, dist_min, dist_max, fd, marks
+
+
+@app.callback(
+    Output("corner-table", "children"),
+    Output("download-corner-csv", "data"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    Input("driver-a", "value"),
+    Input("driver-b", "value"),
+    Input("lap-a", "value"),
+    Input("lap-b", "value"),
+    prevent_initial_call=True,
+)
+def _corner_table(year, event, code, driver_a, driver_b, lap_a, lap_b):
+    if not (year and event and code and driver_a and driver_b):
+        return html.Div(), no_update
+    if driver_a == driver_b and str(lap_a) == str(lap_b):
+        return html.Div("Pick two different laps for a same-driver comparison."), no_update
+    try:
+        bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
+    except Exception:
+        return html.Div(), no_update
+
+    breakdown = bundle["breakdown"]
+    frame = corner_frame(breakdown)
+    styles = winner_cells(frame, breakdown)
+    style_map = {}
+    for r_i, row in styles.iterrows():
+        for col, val in row.items():
+            if val == "winner":
+                style_map[(r_i, col)] = {"color": theme.ACCENT, "fontWeight": "600"}
+
+    header = html.Thead(html.Tr([html.Th(c) for c in frame.columns]))
+    rows = []
+    for r_i, (_, row) in enumerate(frame.iterrows()):
+        cells = [
+            html.Td(str(row[col]), style=style_map.get((r_i, col), {}))
+            for col in frame.columns
+        ]
+        rows.append(html.Tr(cells))
+    table = html.Table([header, html.Tbody(rows)], className="pw-table")
+    csv_text = frame.to_csv(index=False)
+    return table, dict(content=csv_text, filename=f"corners-{year}-{code}.csv", type="text/csv")
+
+
+@app.callback(
+    Output("stint-chart", "figure"),
+    Output("stint-table", "children"),
+    Output("download-stint-csv", "data"),
+    Output("compound-offset-caption", "children"),
+    Input("season-year", "value"),
+    Input("gp-select", "value"),
+    Input("session-select", "value"),
+    Input("driver-a", "value"),
+    Input("driver-b", "value"),
+    prevent_initial_call=True,
+)
+def _stints(year, event, code, driver_a, driver_b):
+    if not (year and event and code and driver_a and driver_b):
+        return _empty_figure("Pick two drivers to see their stints."), html.Div(), no_update, ""
+    try:
+        stats, offsets, all_laps = _cached_stints(year, event, code)
+    except Exception as exc:
+        return _empty_figure(), _error(f"Stint model unavailable: {exc}", exc), no_update, ""
+
     pair = [driver_a, driver_b]
-    if not all_stats.empty:
-        stats = all_stats[all_stats["driver"].isin(pair)]
-    else:
-        stats = all_stats
+    if not stats.empty:
+        stats = stats[stats["driver"].isin(pair)]
     if not all_laps.empty:
         evolution = all_laps[all_laps["Driver"].isin(pair)]
     else:
         evolution = all_laps
-    stint_colors = {driver_a: colors["a"], driver_b: colors["b"]}
-    _left, _right = st.columns([7, 5], gap="small")
-    with _left:
-        st.plotly_chart(
-            stint_evolution_figure(evolution, stats, stint_colors),
-            width="stretch", config={"displayModeBar": False},
-        )
-    with _right:
-        if stats.empty:
-            st.info("No stint reached the 3-lap minimum in this session, so there are no fits to tabulate; lap points still render on the left.")
-        else:
-            stint_view = stint_frame(stats)
-            st.dataframe(
-                stint_view,
-                hide_index=True,
-                height=_table_height(len(stint_view)),
-                key=f"stint-table-{pair_ctx}",
-            )
-            st.download_button(
-                "Download stint CSV",
-                stint_view.to_csv(index=False).encode("utf-8"),
-                file_name=f"stints-{year}-{code}.csv",
-                mime="text/csv",
-                key=f"stint-csv-{pair_ctx}",
-            )
-        if not offsets.empty:
-            offset_text = "  ".join(
-                f"{row['Compound']} {row['offset_s']:+.1f}s" for _, row in offsets.iterrows()
-            )
-            st.caption(f"Compound medians vs fastest compound: {offset_text}")
 
-
-def _restore_index(params, key: str, options: list, default: int = 0) -> int:
-    value = params.get(key)
-    if value in options:
-        return options.index(value)
-    return default
-
-
-def _param_int(params, key: str, allowed: list):
+    colors = {driver_a: theme.MUTED, driver_b: theme.MUTED}
     try:
-        value = int(params.get(key, ""))
-    except (TypeError, ValueError):
-        return None
-    return value if value in allowed else None
-
-
-def _sidebar() -> dict:
-    st.sidebar.title("Pit Wall Telemetry")
-    st.sidebar.caption("Telemetry comparison console")
-
-    params = st.query_params
-
-    years = list(range(datetime.date.today().year, 2019, -1))
-    year = _param_int(params, "year", years)
-    if year is None:
-        year = years[0]
-    year = st.sidebar.selectbox("Season", years, index=years.index(year), key="season-year")
-    st.query_params.update(year=str(year))
-
-    triple = {"year": year, "event": None, "code": None}
-    try:
-        events = _events(year)
-    except Exception as exc:
-        st.sidebar.error(f"Race calendar unavailable: {exc}")
-        return triple
-    if not events:
-        st.sidebar.warning("No events found for this season yet.")
-        return triple
-
-    event = st.sidebar.selectbox(
-        "Grand Prix", events, index=_restore_index(params, "gp", events), key=f"gp-{year}",
-    )
-    try:
-        meta = _event_meta(year, event)
+        candidates = _cached_candidates(year, event, code)
+        colors = {
+            driver_a: str(candidates.loc[driver_a, "color"]),
+            driver_b: str(candidates.loc[driver_b, "color"]),
+        }
     except Exception:
-        meta = None
-    if meta:
-        date_text = f" · {meta['date']}" if meta.get("date") else ""
-        st.sidebar.caption(f"Round {meta['round']} · {meta['location']}{date_text}")
-    try:
-        codes = _sessions(year, event)
-    except Exception as exc:
-        st.sidebar.warning(f"Session list unavailable ({exc}); showing default sessions.")
-        codes = ["FP1", "FP2", "FP3", "Q", "R"]
-    default_index = codes.index("Q") if "Q" in codes else 0
-    code_label = st.sidebar.selectbox(
-        "Session", codes, format_func=lambda c: SESSION_LABELS.get(c, c),
-        index=_restore_index(params, "code", codes, default_index),
-        key=f"session-{year}-{event}",
-    )
-    st.query_params.update(gp=event, code=code_label)
-    guides = st.sidebar.toggle(
-        "Corner guides", value=True, key="corner-guides",
-        help="Dotted apex lines and corner windows on the telemetry chart.",
-    )
-    triple = {"year": year, "event": event, "code": code_label, "guides": guides}
-    st.sidebar.markdown(
-        '<div class="pw-status">F1 gates this data behind an F1 TV account. Sign in once with '
-        '<code>venv\\Scripts\\python -m fastf1 auth f1tv --authenticate</code>; after that streams come from the API or disk cache.</div>',
-        unsafe_allow_html=True,
-    )
-    return triple
+        pass
+
+    fig = stint_evolution_figure(evolution, stats, colors)
+
+    if stats.empty:
+        table = html.Div("No stint reached the 3-lap minimum in this session.", className="pw-note")
+        csv = no_update
+    else:
+        sv = stint_frame(stats)
+        header = html.Thead(html.Tr([html.Th(c) for c in sv.columns]))
+        rows = [html.Tr([html.Td(str(row[c])) for c in sv.columns]) for _, row in sv.iterrows()]
+        table = html.Table([header, html.Tbody(rows)], className="pw-table")
+        csv = dict(
+            content=sv.to_csv(index=False),
+            filename=f"stints-{year}-{code}.csv",
+            type="text/csv",
+        )
+
+    caption = ""
+    if not offsets.empty:
+        caption = "Compound medians vs fastest compound: " + "  ".join(
+            f"{r['Compound']} {r['offset_s']:+.1f}s" for _, r in offsets.iterrows()
+        )
+    return fig, table, csv, caption
 
 
-triple = _sidebar()
-if triple["event"] is None:
-    st.info("Select a season, Grand Prix and session from the sidebar to load telemetry.")
-    st.stop()
-
-_main_view(triple)
+if __name__ == "__main__":
+    app.run(debug=True)

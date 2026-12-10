@@ -1,5 +1,5 @@
 fastf1==3.9.2
-streamlit==1.66.0
+dash==2.17.1
 plotly==7.1.0
 pandas==2.3.3
 numpy==2.5.4
