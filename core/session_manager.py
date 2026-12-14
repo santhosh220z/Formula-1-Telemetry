@@ -24,7 +24,7 @@ _SESSION_NAME_TO_CODE = {
     "Sprint Shootout": "SS",
 }
 
-_SCHEDULE_TIMEOUT_S = 25.0
+_SCHEDULE_TIMEOUT_S = 10.0
 
 _FALLBACK_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
 
@@ -137,11 +137,32 @@ def parse_lap_label(label: str):
     raise ValueError(f"Unrecognized lap label {label!r}")
 
 
-def load_session(year: int, event: str, code: str):
-    enable_cache()
-    session = fastf1.get_session(year, event, validate_session_code(code))
-    session.load()
-    return session
+_SESSION_LOAD_TIMEOUT_S = 30.0
+
+def _load_session_with_timeout(year: int, event: str, code: str, timeout: float):
+    outcome: dict = {}
+    def _fetch():
+        try:
+            enable_cache()
+            session = fastf1.get_session(year, event, validate_session_code(code))
+            session.load()
+            outcome["session"] = session
+        except BaseException as exc:
+            outcome["error"] = exc
+    t = threading.Thread(target=_fetch, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        raise TimeoutError(
+            f"Session load for {year} {event} {code} timed out after {timeout:g}s; "
+            "check your connection and retry."
+        )
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["session"]
+
+def load_session(year: int, event: str, code: str, timeout: float = _SESSION_LOAD_TIMEOUT_S):
+    return _load_session_with_timeout(year, event, code, timeout)
 
 
 def _driver_value(row, column: str, fallback):
