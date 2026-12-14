@@ -45,16 +45,37 @@ def corner_frame(breakdown) -> pd.DataFrame:
     )
 
 
-def winner_cells(frame: pd.DataFrame, breakdown) -> pd.DataFrame:
-    """Mask of the winning driver's V_min cell per row (empty string elsewhere)."""
+def winner_cells(
+    frame: pd.DataFrame,
+    breakdown,
+    driver_a: str | None = None,
+    driver_b: str | None = None,
+) -> pd.DataFrame:
+    """Mask of the winning driver's V_min cell per row (empty string elsewhere).
+
+    `faster` holds driver codes in production (e.g. "VER"). When the driver
+    codes are supplied they are matched directly; otherwise the legacy
+    "A"/"B" shorthand is used.
+    """
     styles = pd.DataFrame("", index=frame.index, columns=frame.columns)
     if breakdown is None or breakdown.empty or frame.empty:
         return styles
+
+    a_col = styles.columns.get_loc("V_min A (km/h)")
+    b_col = styles.columns.get_loc("V_min B (km/h)")
     for position, faster in enumerate(breakdown["faster"]):
+        if faster in (None, "Tie") or (isinstance(faster, float) and pd.isna(faster)):
+            continue
+        if driver_a is not None and driver_b is not None:
+            if faster == driver_a:
+                styles.iloc[position, a_col] = "winner"
+            elif faster == driver_b:
+                styles.iloc[position, b_col] = "winner"
+            continue
         if faster == "A":
-            styles.iloc[position, styles.columns.get_loc("V_min A (km/h)")] = "winner"
+            styles.iloc[position, a_col] = "winner"
         elif faster == "B":
-            styles.iloc[position, styles.columns.get_loc("V_min B (km/h)")] = "winner"
+            styles.iloc[position, b_col] = "winner"
     return styles
 
 
