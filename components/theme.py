@@ -1,19 +1,60 @@
 """Single source of chart/UI tokens for the pit-wall theme.
 
 CSS mirrors these values in `assets/style.css :root`.
+
+Palette is grounded in the official Formula 1 brand system:
+  F1 Red      #E10600   (brand canonical: fills, marks, CTA)
+  F1 Near-black #15151E (panel surfaces)
+  F1 Dark grey  #1C1C25 (raised surfaces)
+  F1 Grey      #7A7A85 (secondary marks)
+  F1 Off-white #F3F3F4 (display text)
+
+`ACCENT` is the *accessible* red used for strokes and text on dark surfaces
+(4.89:1 on PANEL_BG, WCAG AA). `BRAND` is the canonical #E10600 and is used
+for solid fills where it sits behind white text.
 """
 
-BG = "#0B0D10"
-PANEL_BG = "#0E1116"
-PANEL_BG_2 = "#12151B"
-GRID = "#23262B"
-TEXT = "#D7DADE"
-MUTED = "#8B9097"
-ACCENT = "#FF1801"
-TIE_COLOR = "#5A6067"
-TRACK_OUTLINE = "#3A3F46"
+# ---- Surfaces -------------------------------------------------------------
+
+BG = "#0A0A0F"           # page background
+PANEL_BG = "#15151E"     # card / panel surface (F1 near-black)
+PANEL_BG_2 = "#1C1C25"   # raised surface: inputs, table heads (F1 dark grey)
+PANEL_BG_3 = "#24242F"   # hover / active surface
+PANEL_BG_4 = "#2C2C38"   # control fill: slider rails, scrollbar thumbs
+
+# ---- Lines ----------------------------------------------------------------
+
+GRID = "#262633"         # chart gridlines, hairline dividers
+LINE = "#262633"         # CSS border alias
+LINE_STRONG = "#343444"  # emphasised borders, focus-adjacent
+
+# ---- Text -----------------------------------------------------------------
+
+TEXT = "#F3F3F4"         # display / headings (F1 off-white)
+TEXT_BODY = "#DCDCE2"    # body copy
+MUTED = "#9C9CAA"        # secondary text, labels
+FAINT = "#8B8B98"        # tertiary text, still AA on every surface
+
+# ---- Accent ---------------------------------------------------------------
+
+BRAND = "#E10600"        # canonical F1 red: fills, brand marks
+ACCENT = "#FF2E1F"       # accessible red: strokes, delta trace, emphasis
+ACCENT_DEEP = "#B30500"  # pressed / high-contrast white-on-red fill
+ACCENT_SOFT = "rgba(225, 6, 0, 0.14)"
+
+# ---- Semantic -------------------------------------------------------------
+
+SUCCESS = "#29C36A"
+WARNING = "#FFB020"
+INFO = "#4C9AFF"
+ERROR = "#FF5C4D"
+
+# ---- Charts ---------------------------------------------------------------
 
 PLOT_BG = BG
+TIE_COLOR = "#5A6067"
+TRACK_OUTLINE = "#3A3F46"
+AXIS_LABEL = MUTED
 
 MIN_CHART_CONTRAST = 3.0
 
@@ -25,6 +66,12 @@ COMPOUND_COLORS = {
     "WET": "#3B7BD9",
 }
 COMPOUND_FALLBACK = MUTED
+
+# ---- Typography -----------------------------------------------------------
+
+FONT_DISPLAY = '"Barlow Condensed", "Segoe UI", system-ui, sans-serif'
+FONT_BODY = '"Titillium Web", "Segoe UI", system-ui, sans-serif'
+FONT_MONO = '"Roboto Mono", Consolas, ui-monospace, monospace'
 
 
 def _parse_hex(color: str) -> tuple[int, int, int] | None:
