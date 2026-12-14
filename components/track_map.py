@@ -57,7 +57,7 @@ def track_map_figure(
     follow_distance: float | None = None,
 ) -> go.Figure:
     colors = {
-        key: theme.dark_safe(aligned.get("colors", {}).get(key, "#8B9097"))
+        key: theme.dark_safe(aligned.get("colors", {}).get(key, "#9C9CAA"))
         for key in ("a", "b")
     }
     frame = aligned["a"]
@@ -68,7 +68,7 @@ def track_map_figure(
     fig.add_trace(
         go.Scatter(
             x=x, y=y, mode="lines",
-            line=dict(color=theme.TRACK_OUTLINE, width=10),
+            line=dict(color=theme.TRACK_OUTLINE, width=12),
             hoverinfo="skip", showlegend=False,
         )
     )
@@ -100,8 +100,8 @@ def track_map_figure(
             go.Scatter(
                 x=cx, y=cy, mode="markers+text", text=labels,
                 textposition="top center",
-                marker=dict(size=7, color=theme.TEXT, symbol="circle-open"),
-                textfont=dict(size=11, color=theme.TEXT),
+                marker=dict(size=8, color=theme.TEXT, symbol="circle-open", line=dict(width=1.5)),
+                textfont=dict(size=12, color=theme.TEXT, family=theme.FONT_DISPLAY),
                 name="Corners",
                 hovertemplate="%{text}<extra></extra>",
             )
@@ -109,8 +109,14 @@ def track_map_figure(
 
     fig.update_layout(
         paper_bgcolor=theme.PANEL_BG, plot_bgcolor=theme.PANEL_BG,
-        font=dict(color=theme.TEXT), showlegend=False,
-        margin=dict(l=10, r=10, t=10, b=10),
+        font=dict(color=theme.TEXT, family=theme.FONT_BODY),
+        showlegend=False,
+        margin=dict(l=12, r=12, t=12, b=12),
+        hoverlabel=dict(
+            bgcolor="#1C1C25",
+            bordercolor="#343444",
+            font=dict(color=theme.TEXT, family=theme.FONT_MONO, size=12),
+        ),
     )
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
@@ -140,7 +146,7 @@ def track_map_figure(
         fig.add_trace(
             go.Scatter(
                 x=[fx], y=[fy], mode="markers",
-                marker=dict(size=15, color=driver_color, symbol="circle",
+                marker=dict(size=16, color=driver_color, symbol="circle",
                             line=dict(width=2, color="#FFFFFF")),
                 hovertemplate=f"Lap position: {follow_dist:.0f} m<extra></extra>",
                 showlegend=False,
