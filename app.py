@@ -2,7 +2,7 @@ import base64
 import datetime
 
 import dash
-from dash import dcc, html, Input, Output, no_update
+from dash import dcc, html, Input, Output, State, no_update
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -21,6 +21,26 @@ SESSION_LABELS = {
     "FP1": "Practice 1", "FP2": "Practice 2", "FP3": "Practice 3",
 }
 
+# Original angular speed-streak mark. Deliberately not a reproduction of the
+# Formula 1 logo: it reads as forward motion without borrowing trademark.
+_BRAND_MARK_SVG = """
+<svg xmlns="http://www.w3.org/2000/svg" width="34" height="32" viewBox="0 0 31 32">
+  <path d="M0 27 L9 5 L13 5 L4 27 Z" fill="#E10600"/>
+  <path d="M9 27 L18 5 L22 5 L13 27 Z" fill="#E10600" fill-opacity="0.72"/>
+  <path d="M18 27 L27 5 L31 5 L22 27 Z" fill="#E10600" fill-opacity="0.44"/>
+</svg>
+""".strip()
+
+
+def _brand_mark() -> html.Img:
+    payload = base64.b64encode(_BRAND_MARK_SVG.encode("utf-8")).decode("ascii")
+    return html.Img(
+        src="data:image/svg+xml;base64," + payload,
+        className="pw-brand-mark",
+        alt="Pit Wall Telemetry mark",
+    )
+
+
 app = dash.Dash(__name__, suppress_callback_exceptions=True)
 app.title = "Pit Wall Telemetry"
 
@@ -32,6 +52,9 @@ _SESSION_CACHE: dict = {}
 _CANDIDATES_CACHE: dict = {}
 _ANALYSIS_CACHE: dict = {}
 _STINT_CACHE: dict = {}
+
+# Last known F1 TV authentication posture, surfaced in the top bar.
+_AUTH_STATE = {"mode": "unknown"}
 
 
 def _cached_session(year, event, code):
@@ -141,12 +164,44 @@ def _auth_hint(detail: str) -> str:
     )
 
 
+def _auth_state_update(detail: str) -> None:
+    _AUTH_STATE["mode"] = "required" if _auth_hint(detail) else "unknown"
+
+
+def _auth_chip() -> html.Div:
+    mode = _AUTH_STATE.get("mode", "unknown")
+    if mode == "ok":
+        return html.Div(
+            className="pw-status-chip is-live",
+            children=[html.Span(className="pw-dot"), "F1 TV connected"],
+        )
+    if mode == "required":
+        return html.Div(
+            className="pw-status-chip is-error",
+            children=[html.Span(className="pw-dot"), "F1 TV sign-in required"],
+        )
+    return html.Div(
+        className="pw-status-chip",
+        children=[html.Span(className="pw-dot"), "F1 TV not checked"],
+    )
+
+
 def _error(message, exc=None):
     children = [html.Div(message, className="pw-error")]
     hint = _auth_hint(exc if exc is not None else message)
     if hint:
         children.append(html.Pre(hint, className="pw-auth-hint"))
     return html.Div(children)
+
+
+def _empty_state(title: str, body: str = "") -> html.Div:
+    return html.Div(
+        className="pw-empty",
+        children=[
+            html.Div(title, className="pw-empty-title"),
+            html.Div(body, className="pw-empty-body") if body else None,
+        ],
+    )
 
 
 def _empty_figure(message: str = ""):
@@ -162,9 +217,32 @@ def _empty_figure(message: str = ""):
     if message:
         fig.add_annotation(
             text=message, showarrow=False, x=0.5, y=0.5,
-            xref="paper", yref="paper", font=dict(color=theme.MUTED, size=14),
+            xref="paper", yref="paper", font=dict(color=theme.MUTED, size=13),
         )
     return fig
+
+
+def _legend_item(color: str, label: str, shape: str = "bar") -> html.Div:
+    swatch_class = "pw-legend-swatch is-dot" if shape == "dot" else "pw-legend-swatch"
+    return html.Div(
+        className="pw-legend-item",
+        children=[
+            html.Span(className=swatch_class, style={"background": color}),
+            html.Span(label),
+        ],
+    )
+
+
+def _track_legend(aligned: dict) -> html.Div:
+    colors = aligned.get("colors", {})
+    return html.Div(
+        className="pw-legend",
+        children=[
+            _legend_item(theme.dark_safe(colors.get("a", theme.MUTED)), aligned["driver_a"]),
+            _legend_item(theme.dark_safe(colors.get("b", theme.MUTED)), aligned["driver_b"]),
+            html.Div("Segment colour marks the faster driver in each sector", className="pw-legend-note"),
+        ],
+    )
 
 
 app.layout = html.Div(
@@ -172,94 +250,345 @@ app.layout = html.Div(
     children=[
         dcc.Location(id="url", refresh=False),
 
+        # ---- Top bar ------------------------------------------------------
+        html.Header(
+            className="pw-topbar",
+            children=[
+                html.Div(
+                    className="pw-brand",
+                    children=[
+                        _brand_mark(),
+                        html.Div(
+                            className="pw-brand-text",
+                            children=[
+                                html.Div("Pit Wall Telemetry", className="pw-brand-name"),
+                                html.Div("F1 comparison console", className="pw-brand-sub"),
+                            ],
+                        ),
+                    ],
+                ),
+                html.Div(
+                    className="pw-topbar-context",
+                    children=[
+                        html.Div(id="topbar-context", className="pw-topbar-chips"),
+                        html.Div(id="topbar-session", className="pw-topbar-chips"),
+                    ],
+                ),
+                html.Div(id="auth-status"),
+            ],
+        ),
+
         html.Div(
             className="pw-shell",
             children=[
-                # Sidebar
-                html.Div(
+                # ---- Control rail --------------------------------------------
+                html.Aside(
                     className="pw-sidebar",
                     children=[
-                        html.H2("Pit Wall Telemetry"),
-                        html.Div("Telemetry comparison console", className="pw-caption"),
-                        html.Label("Season"),
-                        dcc.Dropdown(id="season-year", clearable=False),
-                        html.Label("Grand Prix"),
-                        dcc.Dropdown(id="gp-select", clearable=False),
-                        html.Label("Session"),
-                        dcc.Dropdown(id="session-select", clearable=False),
-                        html.Div(id="event-meta", className="pw-meta"),
-                        dcc.Checklist(
-                            id="corner-guides",
-                            options=[{"label": " Corner guides", "value": "on"}],
-                            value=["on"],
-                            className="pw-toggle",
+                        html.Div(
+                            className="pw-rail-group",
+                            children=[
+                                html.Div("Event", className="pw-rail-title"),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Season", className="pw-label", htmlFor="season-year"),
+                                        dcc.Dropdown(id="season-year", clearable=False),
+                                    ],
+                                ),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Grand Prix", className="pw-label", htmlFor="gp-select"),
+                                        dcc.Dropdown(id="gp-select", clearable=False),
+                                    ],
+                                ),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Session", className="pw-label", htmlFor="session-select"),
+                                        dcc.Dropdown(id="session-select", clearable=False),
+                                    ],
+                                ),
+                                html.Div(id="event-meta", className="pw-meta"),
+                            ],
                         ),
-                        html.Hr(className="pw-hr"),
-                        html.Div(className="pw-status", children=[
-                            html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
-                            html.Br(),
-                            "F1 gates telemetry behind an F1 TV account. Sign in once; "
-                            "then streams come from the API or disk cache.",
-                        ]),
+
+                        html.Div(
+                            className="pw-rail-group",
+                            children=[
+                                html.Div("Drivers", className="pw-rail-title"),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Driver A", className="pw-label", htmlFor="driver-a"),
+                                        dcc.Dropdown(id="driver-a", clearable=False),
+                                    ],
+                                ),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Lap A", className="pw-label", htmlFor="lap-a"),
+                                        dcc.Dropdown(id="lap-a", clearable=False),
+                                    ],
+                                ),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Driver B", className="pw-label", htmlFor="driver-b"),
+                                        dcc.Dropdown(id="driver-b", clearable=False),
+                                    ],
+                                ),
+                                html.Div(
+                                    className="pw-field",
+                                    children=[
+                                        html.Label("Lap B", className="pw-label", htmlFor="lap-b"),
+                                        dcc.Dropdown(id="lap-b", clearable=False),
+                                    ],
+                                ),
+                            ],
+                        ),
+
+                        html.Div(
+                            className="pw-rail-group",
+                            children=[
+                                html.Div("Data access", className="pw-rail-title"),
+                                html.P(
+                                    "F1 gates telemetry behind an F1 TV account. Sign in once, "
+                                    "then sessions stream from the API or the local disk cache.",
+                                    className="pw-rail-note",
+                                ),
+                                html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
+                            ],
+                        ),
                     ],
                 ),
 
-                # Main view
-                html.Div(
+                # ---- Main column ---------------------------------------------
+                html.Main(
                     className="pw-main",
                     children=[
-                        html.Div(className="pw-pickers", children=[
-                            html.Div(className="pw-picker-col", children=[
-                                html.Label("Driver A"),
-                                dcc.Dropdown(id="driver-a", clearable=False),
-                                html.Label("Driver B"),
-                                dcc.Dropdown(id="driver-b", clearable=False),
-                            ]),
-                            html.Div(className="pw-picker-col", children=[
-                                html.Label("Lap A"),
-                                dcc.Dropdown(id="lap-a", clearable=False),
-                                html.Label("Lap B"),
-                                dcc.Dropdown(id="lap-b", clearable=False),
-                            ]),
-                        ]),
-                        html.Div(id="driver-cards"),
-                        html.Div(id="stats-strip"),
-                        html.H3("Synced telemetry", className="pw-section"),
-                        dcc.Markdown("Zoom or pan any trace; every viewport moves together on the shared distance axis.", className="pw-note"),
-                        dcc.Graph(id="telemetry-chart", config={"displayModeBar": False}),
-                        html.H3("Lap position", className="pw-section"),
-                        dcc.Slider(
-                            id="follow-slider",
-                            min=0, max=1, step=1, value=0,
-                            marks={},
-                            tooltip={"placement": "bottom", "always_visible": False},
+                        html.Div(
+                            className="pw-content",
+                            children=[
+                                # Verdict band
+                                html.Div(id="driver-cards", className="pw-verdict"),
+
+                                # KPI strip
+                                html.Div(id="stats-strip", className="pw-mt-5"),
+
+                                # Telemetry
+                                html.Div(
+                                    className="pw-panel pw-mt-5",
+                                    children=[
+                                        html.Div(
+                                            className="pw-panel-head",
+                                            children=[
+                                                html.Div("Synced telemetry", className="pw-panel-title"),
+                                                dcc.Checklist(
+                                                    id="corner-guides",
+                                                    options=[{"label": " Corner guides", "value": "on"}],
+                                                    value=["on"],
+                                                    className="pw-toggle",
+                                                    style={"marginLeft": "auto"},
+                                                ),
+                                            ],
+                                        ),
+                                        html.Div(
+                                            className="pw-panel-body pw-panel-body-flush",
+                                            children=[
+                                                dcc.Graph(
+                                                    id="telemetry-chart",
+                                                    config={"displayModeBar": False},
+                                                ),
+                                            ],
+                                        ),
+                                        html.Div(
+                                            className="pw-panel-head",
+                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                            children=[
+                                                html.Div(
+                                                    "Lap position",
+                                                    className="pw-panel-title",
+                                                ),
+                                                html.Div(
+                                                    "Drag to scrub the lap; the map and readout follow.",
+                                                    className="pw-panel-note",
+                                                ),
+                                            ],
+                                        ),
+                                        html.Div(
+                                            className="pw-panel-body",
+                                            children=[
+                                                html.Div(
+                                                    className="pw-follow",
+                                                    children=[
+                                                        html.Div(
+                                                            className="pw-follow-slider",
+                                                            children=[
+                                                                dcc.Slider(
+                                                                    id="follow-slider",
+                                                                    min=0, max=1, step=1, value=0,
+                                                                    marks={},
+                                                                    tooltip={"placement": "bottom", "always_visible": False},
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ],
+                                                ),
+                                                html.Div(id="pos-readout", className="pw-readout pw-mt-3"),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+
+                                # Track map + corner table
+                                html.Div(
+                                    className="pw-row pw-row-2 pw-mt-5",
+                                    children=[
+                                        html.Div(
+                                            className="pw-col",
+                                            children=[
+                                                html.Div(
+                                                    className="pw-panel",
+                                                    children=[
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            children=[
+                                                                html.Div("Track and advantage", className="pw-panel-title"),
+                                                                html.Div(
+                                                                    "Sector margins per corner-to-corner split",
+                                                                    className="pw-panel-note",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-body pw-panel-body-flush",
+                                                            children=[
+                                                                dcc.Graph(id="track-map", config={"displayModeBar": False}),
+                                                            ],
+                                                        ),
+                                                        html.Div(id="track-legend"),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                        html.Div(
+                                            className="pw-col",
+                                            children=[
+                                                html.Div(
+                                                    className="pw-panel",
+                                                    children=[
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            children=[
+                                                                html.Div("Corner breakdown", className="pw-panel-title"),
+                                                                html.Div(
+                                                                    "Minimum speed, braking onset, throttle pick-up and local time cost",
+                                                                    className="pw-panel-note",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-body pw-panel-body-flush",
+                                                            children=[html.Div(id="corner-table")],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                                            children=[
+                                                                html.Button(
+                                                                    "Export corner CSV",
+                                                                    id="btn-download-corner",
+                                                                    className="pw-download",
+                                                                    n_clicks=0,
+                                                                ),
+                                                                dcc.Download(id="download-corner-csv"),
+                                                            ],
+                                                        ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+
+                                # Stints
+                                html.Div(
+                                    className="pw-row pw-row-2-even pw-mt-5",
+                                    children=[
+                                        html.Div(
+                                            className="pw-col",
+                                            children=[
+                                                html.Div(
+                                                    className="pw-panel",
+                                                    children=[
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            children=[
+                                                                html.Div("Tyre stints", className="pw-panel-title"),
+                                                                html.Div(
+                                                                    "Dots carry compound colour; dotted lines are per-stint linear fits",
+                                                                    className="pw-panel-note",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-body pw-panel-body-flush",
+                                                            children=[
+                                                                dcc.Graph(id="stint-chart", config={"displayModeBar": False}),
+                                                            ],
+                                                        ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                        html.Div(
+                                            className="pw-col",
+                                            children=[
+                                                html.Div(
+                                                    className="pw-panel",
+                                                    children=[
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            children=[
+                                                                html.Div("Stint model", className="pw-panel-title"),
+                                                                html.Div(
+                                                                    "Minimum three laps per stint",
+                                                                    className="pw-panel-note",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-body pw-panel-body-flush",
+                                                            children=[html.Div(id="stint-table")],
+                                                        ),
+                                                        html.Div(
+                                                            className="pw-panel-head",
+                                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                                            children=[
+                                                                html.Button(
+                                                                    "Export stint CSV",
+                                                                    id="btn-download-stint",
+                                                                    className="pw-download",
+                                                                    n_clicks=0,
+                                                                    style={"marginRight": "auto"},
+                                                                ),
+                                                                dcc.Download(id="download-stint-csv"),
+                                                                html.Div(
+                                                                    id="compound-offset-caption",
+                                                                    className="pw-panel-note",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
                         ),
-                        html.Div(id="pos-readout", className="pw-note"),
-                        html.Div(className="pw-row", children=[
-                            html.Div(className="pw-col", children=[
-                                html.H3("Track & advantage", className="pw-section"),
-                                dcc.Markdown("Segment colors: the faster driver in each corner-to-corner sector. Hover for the margin.", className="pw-note"),
-                                dcc.Graph(id="track-map", config={"displayModeBar": False}),
-                            ]),
-                            html.Div(className="pw-col pw-col-wide", children=[
-                                html.H3("Corner breakdown", className="pw-section"),
-                                dcc.Markdown("Per corner: minimum speed, braking onset, throttle pick-up and the local time cost.", className="pw-note"),
-                                html.Div(id="corner-table"),
-                                dcc.Download(id="download-corner-csv"),
-                            ]),
-                        ]),
-                        html.H3("Tyre stints", className="pw-section"),
-                        dcc.Markdown("Dots carry compound color; a ring marks the first lap on a new set. Dotted lines are per-stint linear fits.", className="pw-note"),
-                        html.Div(className="pw-row", children=[
-                            html.Div(className="pw-col pw-col-wide", children=[
-                                dcc.Graph(id="stint-chart", config={"displayModeBar": False}),
-                            ]),
-                            html.Div(className="pw-col", children=[
-                                html.Div(id="stint-table"),
-                                dcc.Download(id="download-stint-csv"),
-                                html.Div(id="compound-offset-caption"),
-                            ]),
-                        ]),
                     ],
                 ),
             ],
@@ -299,13 +628,14 @@ def _load_events(year):
     Output("session-select", "options"),
     Output("session-select", "value"),
     Output("event-meta", "children"),
+    Output("topbar-context", "children"),
     Input("season-year", "value"),
     Input("gp-select", "value"),
     prevent_initial_call=True,
 )
 def _load_sessions(year, event):
     if not year or not event:
-        return [], None, ""
+        return [], None, "", []
     try:
         codes = session_manager.available_sessions(year, event)
     except Exception:
@@ -323,11 +653,41 @@ def _load_sessions(year, event):
         meta = " \u00b7 ".join(parts)
     except Exception:
         pass
+
+    chips = [
+        html.Div(
+            className="pw-context-chip",
+            children=[html.Span("Season", className="pw-chip-key"), html.Span(str(year))],
+        ),
+        html.Div(
+            className="pw-context-chip",
+            children=[html.Span("GP", className="pw-chip-key"), html.Span(str(event))],
+        ),
+    ]
     return (
         [{"label": SESSION_LABELS.get(c, c), "value": c} for c in codes],
         codes[0] if codes else None,
         meta,
+        chips,
     )
+
+
+@app.callback(
+    Output("topbar-session", "children"),
+    Input("session-select", "value"),
+)
+def _topbar_session(code):
+    if not code:
+        return []
+    return [
+        html.Div(
+            className="pw-context-chip",
+            children=[
+                html.Span("Session", className="pw-chip-key"),
+                html.Span(SESSION_LABELS.get(code, code)),
+            ],
+        )
+    ]
 
 
 @app.callback(
@@ -357,6 +717,80 @@ def _load_drivers(year, event, code):
     return options, codes[0], options, codes[1]
 
 
+def _driver_card_html(candidates, session, year, event, driver_code: str,
+                       tag: str, lap_label: str, lap_time_s):
+    """One half of the verdict band: portrait, identity and the lap time."""
+    if driver_code not in candidates.index:
+        return _empty_state("Driver unavailable", f"{driver_code} did not set a lap in this session.")
+    row = candidates.loc[driver_code]
+    name = row["name"] if pd.notna(row["name"]) and str(row["name"]).strip() else driver_code
+    team = row["team"] if pd.notna(row["team"]) else ""
+    color = row.get("color", theme.MUTED)
+    if pd.isna(color):
+        color = theme.MUTED
+    color = theme.dark_safe(str(color))
+
+    photo = None
+    try:
+        image_bytes = session_manager.download_driver_headshot(
+            session, driver_code, year, event
+        )
+    except Exception:
+        image_bytes = None
+    if image_bytes:
+        src = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
+        photo = html.Img(src=src, alt=f"Portrait of {name}", className="pw-driver-photo")
+    else:
+        photo = html.Div(driver_code, className="pw-driver-photo-missing")
+
+    time_node = html.Div("n/a", className="pw-driver-stat-v")
+    lap_node = html.Div(lap_label or "Fastest", className="pw-driver-stat-k")
+    if lap_time_s is not None:
+        time_node = html.Div(_fmt_lap_precise(lap_time_s), className="pw-driver-stat-v")
+        lap_node = html.Div(f"Lap {lap_label}", className="pw-driver-stat-k")
+
+    return html.Div(
+        className="pw-driver-card",
+        style={"--pw-driver-color": color},
+        children=[
+            html.Div(className="pw-driver-photo-wrap", children=photo),
+            html.Div(
+                className="pw-driver-info",
+                children=[
+                    html.Div(
+                        className="pw-driver-top",
+                        children=[
+                            html.Span(driver_code, className="pw-driver-code"),
+                            html.Span(tag, className="pw-driver-tag"),
+                        ],
+                    ),
+                    html.Div(name, className="pw-driver-name"),
+                    html.Div(team, className="pw-driver-team"),
+                    html.Div(
+                        className="pw-driver-stat",
+                        children=[lap_node, time_node],
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+def _lap_readout(session, driver, lap_label):
+    """(label, seconds) for the selected lap; falls back to the best lap."""
+    try:
+        lap = _resolve_lap(session, lap_label, driver)
+    except Exception:
+        return None, None
+    try:
+        seconds = float(lap["LapTime"].total_seconds())
+    except Exception:
+        return None, None
+    number = int(lap["LapNumber"])
+    suffix = " (best)" if str(lap_label) in ("fastest", "None") else ""
+    return f"Lap {number}{suffix}", seconds
+
+
 @app.callback(
     Output("driver-cards", "children"),
     Input("season-year", "value"),
@@ -364,54 +798,37 @@ def _load_drivers(year, event, code):
     Input("session-select", "value"),
     Input("driver-a", "value"),
     Input("driver-b", "value"),
+    Input("lap-a", "value"),
+    Input("lap-b", "value"),
     prevent_initial_call=True,
 )
-def _render_driver_cards(year, event, code, driver_a, driver_b):
+def _render_driver_cards(year, event, code, driver_a, driver_b, lap_a, lap_b):
     if not (year and event and code and driver_a and driver_b):
-        return html.Div()
+        return _empty_state("No session selected", "Choose a season, Grand Prix and session to begin.")
     try:
         session = _cached_session(year, event, code)
         candidates = _cached_candidates(year, event, code)
     except Exception as exc:
+        _auth_state_update(str(exc))
         return _error(f"Session load failed: {exc}", exc)
 
-    def card(driver_code, tag):
-        if driver_code not in candidates.index:
-            return html.Div()
-        row = candidates.loc[driver_code]
-        name = row["name"] if pd.notna(row["name"]) and str(row["name"]).strip() else driver_code
-        team = row["team"] if pd.notna(row["team"]) else ""
-        color = row.get("color", "#8B9097")
-        if pd.isna(color):
-            color = "#8B9097"
-        photo = None
-        try:
-            image_bytes = session_manager.download_driver_headshot(session, driver_code, year, event)
-        except Exception:
-            image_bytes = None
-        if image_bytes:
-            src = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
-            photo = html.Img(src=src, width=96, alt=f"Portrait of {name}", className="pw-driver-photo")
-        return html.Div(
-            className="pw-driver-card",
-            children=[
-                photo if photo is not None else html.Div(driver_code, className="pw-driver-photo-missing"),
-                html.Div(className="pw-driver-info", children=[
-                    html.Div(className="pw-driver-top", children=[
-                        html.Span(className="pw-driver-dot", style={"background": color}),
-                        html.Span(driver_code, className="pw-driver-code"),
-                        html.Span(tag, className="pw-driver-tag"),
-                    ]),
-                    html.Div(name, className="pw-driver-name"),
-                    html.Div(team, className="pw-driver-team"),
-                ]),
-            ],
-        )
+    label_a, time_a = _lap_readout(session, driver_a, lap_a)
+    label_b, time_b = _lap_readout(session, driver_b, lap_b)
 
-    return html.Div(
-        className="pw-driver-cards",
-        children=[card(driver_a, "A"), card(driver_b, "B")],
+    card_a = _driver_card_html(candidates, session, year, event, driver_a, "A", label_a, time_a)
+    card_b = _driver_card_html(candidates, session, year, event, driver_b, "B", label_b, time_b)
+    divider = html.Div(
+        className="pw-versus",
+        children=[
+            html.Div(className="pw-versus-label", children="VS"),
+            html.Div(className="pw-versus-line"),
+        ],
     )
+    return [
+        html.Div(className="pw-verdict-side", children=card_a),
+        divider,
+        html.Div(className="pw-verdict-side", children=card_b),
+    ]
 
 
 @app.callback(
@@ -461,6 +878,8 @@ def _build_lap_options(year, event, code, driver_a, driver_b):
     Output("follow-slider", "max"),
     Output("follow-slider", "value"),
     Output("follow-slider", "marks"),
+    Output("track-legend", "children"),
+    Output("auth-status", "children"),
     Input("season-year", "value"),
     Input("gp-select", "value"),
     Input("session-select", "value"),
@@ -475,14 +894,18 @@ def _build_lap_options(year, event, code, driver_a, driver_b):
 def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_dist, guides):
     if not (year and event and code and driver_a and driver_b):
         empty = _empty_figure("Pick a season, Grand Prix, session and two drivers.")
-        return empty, empty, html.Div("Select drivers and laps."), "", 0, 1, 0, {}
+        return (
+            empty, empty,
+            html.Div("Select drivers and laps."), "", 0, 1, 0, {},
+            html.Div(), _auth_chip(),
+        )
 
     if driver_a == driver_b and str(lap_a) == str(lap_b):
         empty = _empty_figure("Same driver on both sides \u2014 pick two different laps.")
         return (
             empty, empty,
             html.Div("Same driver on both sides: pick two different laps to compare a driver against themselves."),
-            "", 0, 1, 0, {},
+            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
         )
 
     try:
@@ -492,21 +915,28 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
                 empty, empty,
                 _error("This session loaded without lap timing data, so no telemetry comparison is possible.",
                        "timing data has not been loaded yet"),
-                "", 0, 1, 0, {},
+                "", 0, 1, 0, {}, html.Div(), _auth_chip(),
             )
     except Exception as exc:
+        _auth_state_update(str(exc))
         empty = _empty_figure("Lap timing data unavailable.")
-        return empty, empty, _error(f"Lap timing data unavailable: {exc}", exc), "", 0, 1, 0, {}
+        return (
+            empty, empty, _error(f"Lap timing data unavailable: {exc}", exc),
+            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
+        )
 
     try:
         bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
     except Exception as exc:
+        _auth_state_update(str(exc))
         empty = _empty_figure("Analysis failed for this driver/lap pair.")
         return (
             empty, empty,
             _error(f"Analysis failed: {exc}. Try different drivers or laps, or clear .fastf1_cache if data looks stale.", exc),
-            "", 0, 1, 0, {},
+            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
         )
+
+    _AUTH_STATE["mode"] = "ok"
 
     aligned = bundle["aligned"]
     breakdown = bundle["breakdown"]
@@ -539,20 +969,28 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
     speed_a = "n/a" if pd.isna(row_a["top_speed_kmh"]) else f"{row_a['top_speed_kmh']:.0f} km/h"
     speed_b = "n/a" if pd.isna(row_b["top_speed_kmh"]) else f"{row_b['top_speed_kmh']:.0f} km/h"
 
+    if abs(delta) < 0.001:
+        verdict_text = "Dead heat"
+    elif delta < 0:
+        verdict_text = f"{driver_b} faster by {abs(delta):.3f} s"
+    else:
+        verdict_text = f"{driver_a} faster by {abs(delta):.3f} s"
+
     stats = html.Div(
         className="pw-stats",
         children=[
             html.Div(className="pw-stat", children=[
-                html.Span(f"{driver_a} lap", className="pw-stat-k"),
+                html.Span(f"{driver_a} lap time", className="pw-stat-k"),
                 html.Span(_fmt_lap_precise(lap_times["a"]), className="pw-stat-v"),
             ]),
             html.Div(className="pw-stat", children=[
-                html.Span(f"{driver_b} lap", className="pw-stat-k"),
+                html.Span(f"{driver_b} lap time", className="pw-stat-k"),
                 html.Span(_fmt_lap_precise(lap_times["b"]), className="pw-stat-v"),
             ]),
             html.Div(className="pw-stat", children=[
-                html.Span("Lap delta (B-A)", className="pw-stat-k"),
+                html.Span("Delta (B - A)", className="pw-stat-k"),
                 html.Span(f"{delta:+.3f} s", className="pw-stat-v accent"),
+                html.Span(verdict_text, className="pw-stat-sub"),
             ]),
             html.Div(className="pw-stat", children=[
                 html.Span(f"{driver_a} top speed", className="pw-stat-k"),
@@ -567,22 +1005,30 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
 
     pos = values_at_distance(aligned["a"], fd)
     readout = html.Div(
-        className="pw-note",
+        className="pw-readout",
         children=[
-            f"Position: {fd:.0f} m \u00b7 "
-            f"Speed {pos['speed']:.0f} km/h \u00b7 "
-            f"Gear {pos['gear']:.0f} \u00b7 "
-            f"Throttle {pos['throttle']:.0f}% \u00b7 "
-            f"Brake {pos['brake']:.0f}%",
+            html.Span("Position", className="pw-readout-key"),
+            html.Span(f"{fd:.0f} m"),
+            html.Span("Speed", className="pw-readout-key"),
+            html.Span(f"{pos['speed']:.0f} km/h"),
+            html.Span("Gear", className="pw-readout-key"),
+            html.Span(f"{pos['gear']:.0f}"),
+            html.Span("Throttle", className="pw-readout-key"),
+            html.Span(f"{pos['throttle']:.0f}%"),
+            html.Span("Brake", className="pw-readout-key"),
+            html.Span(f"{pos['brake']:.0f}%"),
         ],
     )
 
-    return telemetry_fig, track_fig, stats, readout, dist_min, dist_max, fd, marks
+    return (
+        telemetry_fig, track_fig, stats, readout,
+        dist_min, dist_max, fd, marks,
+        _track_legend(aligned), _auth_chip(),
+    )
 
 
 @app.callback(
     Output("corner-table", "children"),
-    Output("download-corner-csv", "data"),
     Input("season-year", "value"),
     Input("gp-select", "value"),
     Input("session-select", "value"),
@@ -596,20 +1042,29 @@ def _corner_table(year, event, code, driver_a, driver_b, lap_a, lap_b):
     if not (year and event and code and driver_a and driver_b):
         return html.Div(), no_update
     if driver_a == driver_b and str(lap_a) == str(lap_b):
-        return html.Div("Pick two different laps for a same-driver comparison."), no_update
+        return _empty_state("Pick two laps", "Compare the same driver against a different lap of their own."), no_update
     try:
         bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
     except Exception:
         return html.Div(), no_update
 
     breakdown = bundle["breakdown"]
+    if breakdown is None or breakdown.empty:
+        return (
+            _empty_state(
+                "No corners mapped",
+                "This circuit did not return corner markers, so a per-corner breakdown is unavailable.",
+            ),
+            no_update,
+        )
+
     frame = corner_frame(breakdown)
-    styles = winner_cells(frame, breakdown)
+    styles = winner_cells(frame, breakdown, driver_a, driver_b)
     style_map = {}
     for r_i, row in styles.iterrows():
         for col, val in row.items():
             if val == "winner":
-                style_map[(r_i, col)] = {"color": theme.ACCENT, "fontWeight": "600"}
+                style_map[(r_i, col)] = {"color": theme.ACCENT, "fontWeight": "700"}
 
     header = html.Thead(html.Tr([html.Th(c) for c in frame.columns]))
     rows = []
@@ -619,15 +1074,45 @@ def _corner_table(year, event, code, driver_a, driver_b, lap_a, lap_b):
             for col in frame.columns
         ]
         rows.append(html.Tr(cells))
-    table = html.Table([header, html.Tbody(rows)], className="pw-table")
+    table = html.Div(
+        className="pw-table-wrap",
+        children=[html.Table([header, html.Tbody(rows)], className="pw-table")],
+    )
+    return table
+
+
+@app.callback(
+    Output("download-corner-csv", "data"),
+    Input("btn-download-corner", "n_clicks"),
+    State("season-year", "value"),
+    State("gp-select", "value"),
+    State("session-select", "value"),
+    State("driver-a", "value"),
+    State("driver-b", "value"),
+    State("lap-a", "value"),
+    State("lap-b", "value"),
+    prevent_initial_call=True,
+)
+def _download_corner_csv(n_clicks, year, event, code, driver_a, driver_b, lap_a, lap_b):
+    if not n_clicks or not (year and event and code and driver_a and driver_b):
+        return no_update
+    if driver_a == driver_b and str(lap_a) == str(lap_b):
+        return no_update
+    try:
+        bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
+    except Exception:
+        return no_update
+    breakdown = bundle["breakdown"]
+    if breakdown is None or breakdown.empty:
+        return no_update
+    frame = corner_frame(breakdown)
     csv_text = frame.to_csv(index=False)
-    return table, dict(content=csv_text, filename=f"corners-{year}-{code}.csv", type="text/csv")
+    return dict(content=csv_text, filename=f"corners-{year}-{code}.csv", type="text/csv")
 
 
 @app.callback(
     Output("stint-chart", "figure"),
     Output("stint-table", "children"),
-    Output("download-stint-csv", "data"),
     Output("compound-offset-caption", "children"),
     Input("season-year", "value"),
     Input("gp-select", "value"),
@@ -638,11 +1123,19 @@ def _corner_table(year, event, code, driver_a, driver_b, lap_a, lap_b):
 )
 def _stints(year, event, code, driver_a, driver_b):
     if not (year and event and code and driver_a and driver_b):
-        return _empty_figure("Pick two drivers to see their stints."), html.Div(), no_update, ""
+        return (
+            _empty_figure("Pick two drivers to see their stints."),
+            html.Div(), no_update, "",
+        )
     try:
         stats, offsets, all_laps = _cached_stints(year, event, code)
     except Exception as exc:
-        return _empty_figure(), _error(f"Stint model unavailable: {exc}", exc), no_update, ""
+        _auth_state_update(str(exc))
+        return (
+            _empty_figure(),
+            _error(f"Stint model unavailable: {exc}", exc),
+            no_update, "",
+        )
 
     pair = [driver_a, driver_b]
     if not stats.empty:
@@ -665,25 +1158,58 @@ def _stints(year, event, code, driver_a, driver_b):
     fig = stint_evolution_figure(evolution, stats, colors)
 
     if stats.empty:
-        table = html.Div("No stint reached the 3-lap minimum in this session.", className="pw-note")
+        table = _empty_state(
+            "No stint qualified",
+            "A stint needs at least three valid laps before a degradation fit is possible.",
+        )
         csv = no_update
     else:
         sv = stint_frame(stats)
         header = html.Thead(html.Tr([html.Th(c) for c in sv.columns]))
         rows = [html.Tr([html.Td(str(row[c])) for c in sv.columns]) for _, row in sv.iterrows()]
-        table = html.Table([header, html.Tbody(rows)], className="pw-table")
-        csv = dict(
-            content=sv.to_csv(index=False),
-            filename=f"stints-{year}-{code}.csv",
-            type="text/csv",
+        table = html.Div(
+            className="pw-table-wrap",
+            children=[html.Table([header, html.Tbody(rows)], className="pw-table")],
         )
+        csv = None  # download handled by separate callback
 
     caption = ""
     if not offsets.empty:
-        caption = "Compound medians vs fastest compound: " + "  ".join(
+        caption = "Compound offsets vs fastest:  " + "   ".join(
             f"{r['Compound']} {r['offset_s']:+.1f}s" for _, r in offsets.iterrows()
         )
-    return fig, table, csv, caption
+    return fig, table, caption
+
+
+@app.callback(
+    Output("download-stint-csv", "data"),
+    Input("btn-download-stint", "n_clicks"),
+    State("season-year", "value"),
+    State("gp-select", "value"),
+    State("session-select", "value"),
+    State("driver-a", "value"),
+    State("driver-b", "value"),
+    prevent_initial_call=True,
+)
+def _download_stint_csv(n_clicks, year, event, code, driver_a, driver_b):
+    if not n_clicks or not (year and event and code and driver_a and driver_b):
+        return no_update
+    try:
+        stats, offsets, all_laps = _cached_stints(year, event, code)
+    except Exception:
+        return no_update
+    pair = [driver_a, driver_b]
+    if not stats.empty:
+        stats = stats[stats["driver"].isin(pair)]
+    if stats.empty:
+        return no_update
+    sv = stint_frame(stats)
+    csv = dict(
+        content=sv.to_csv(index=False),
+        filename=f"stints-{year}-{code}.csv",
+        type="text/csv",
+    )
+    return csv
 
 
 if __name__ == "__main__":
