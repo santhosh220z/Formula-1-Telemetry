@@ -1,13 +1,17 @@
 import base64
 import datetime
+import os
+import subprocess
 
 import dash
 from dash import dcc, html, Input, Output, State, no_update, callback_context
 import pandas as pd
 import plotly.graph_objects as go
+from flask import session as flask_session, redirect as flask_redirect, request as flask_request
 
 from components import theme
 from components import landing
+from components import login
 from components import minitabs
 from components.stint_plots import stint_evolution_figure
 from components.tables import corner_frame, stint_frame, winner_cells
@@ -50,6 +54,66 @@ def _brand_mark() -> html.Img:
 
 app = dash.Dash(__name__, suppress_callback_exceptions=True)
 app.title = "Pit Wall Telemetry"
+
+# ---- Authentication --------------------------------------------------------
+# Server-side session secret. Override with PIT_WALL_SECRET_KEY in production.
+app.server.secret_key = os.environ.get(
+    "PIT_WALL_SECRET_KEY", "pit-wall-dev-secret-change-in-production"
+)
+
+_PUBLIC_PATHS = ("/", "/login", "/auth/login", "/auth/logout")
+
+
+def _is_authenticated() -> bool:
+    return bool(flask_session.get("authenticated"))
+
+
+def _validate_f1tv_auth() -> tuple[bool, str]:
+    """Return (ok, message) whether an F1 TV auth token is valid."""
+    try:
+        result = subprocess.run(
+            ["venv\\Scripts\\python", "-m", "fastf1", "auth", "f1tv", "--status"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+        )
+        output = (result.stdout + result.stderr).lower()
+        if result.returncode == 0 and ("authenticated" in output or "valid" in output):
+            return True, "F1 TV authenticated"
+        return False, (
+            "No valid F1 TV session. Run: "
+            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"
+        )
+    except Exception as exc:
+        return False, f"Auth check failed: {exc}"
+
+
+@app.server.before_request
+def _auth_guard():
+    """Block unauthenticated access to every route except public ones."""
+    path = flask_request.path
+    if path in _PUBLIC_PATHS or path.startswith(("/_dash-", "/assets/")):
+        return None
+    if not _is_authenticated():
+        return flask_redirect("/login")
+
+
+@app.server.route("/auth/login", methods=["POST"])
+def _auth_login():
+    ok, message = _validate_f1tv_auth()
+    if ok:
+        flask_session["authenticated"] = True
+        flask_session["auth_user"] = "f1tv"
+        next_url = flask_request.form.get("next", "/dash")
+        return flask_redirect(next_url)
+    return flask_redirect("/login?error=1")
+
+
+@app.server.route("/auth/logout", methods=["GET", "POST"])
+def _auth_logout():
+    flask_session.clear()
+    return flask_redirect("/login")
 
 # Module-level caches replace st.cache_resource / st.cache_data. The dev server
 # runs in one process, so plain dicts give us the same effect: sessions are
@@ -688,11 +752,27 @@ app.layout = html.Div(
 @app.callback(
     Output("page-container", "children"),
     Input("url", "pathname"),
+    State("url", "search"),
 )
-def _route(pathname):
-    """Serve the landing page at `/` and the dashboard everywhere else."""
+def _route(pathname, search):
+    """Serve the landing page at `/`, login when unauthenticated, dashboard elsewhere."""
+    # Public pages are always accessible
     if pathname in (None, "", "/", "/landing"):
         return landing.landing_layout()
+
+    if pathname == "/login":
+        error = None
+        if search and "error=" in search:
+            error = "Please sign in to access the console."
+        if _is_authenticated():
+            return dashboard_layout()
+        return login.login_layout(error=error, next_url=pathname)
+
+    # Protected routes: require authentication (server before_request also blocks)
+    if not _is_authenticated():
+        error = "Please sign in to access the console."
+        return login.login_layout(error=error, next_url=pathname)
+
     return dashboard_layout()
 
 
