@@ -2,15 +2,22 @@ import base64
 import datetime
 
 import dash
-from dash import dcc, html, Input, Output, State, no_update
+from dash import dcc, html, Input, Output, State, no_update, callback_context
 import pandas as pd
 import plotly.graph_objects as go
 
 from components import theme
+from components import landing
+from components import minitabs
 from components.stint_plots import stint_evolution_figure
 from components.tables import corner_frame, stint_frame, winner_cells
 from components.telemetry_plots import telemetry_figure
 from components.track_map import track_map_figure
+from components.animated_figures import (
+    build_telemetry_frames,
+    build_track_map_frames,
+    add_animation_controls,
+)
 from core import session_manager, telemetry_resampler
 from core.telemetry_resampler import values_at_distance
 from core.summary import lap_summary
@@ -204,7 +211,7 @@ def _empty_state(title: str, body: str = "") -> html.Div:
     )
 
 
-def _empty_figure(message: str = ""):
+def _empty_figure(message: str = "") -> go.Figure:
     fig = go.Figure()
     fig.update_layout(
         paper_bgcolor=theme.PANEL_BG,
@@ -245,357 +252,505 @@ def _track_legend(aligned: dict) -> html.Div:
     )
 
 
+# ============================================================================
+# Dashboard layout (extracted into a function so it can be routed to)
+# ============================================================================
+
+def dashboard_layout() -> html.Div:
+    """The full telemetry dashboard — mounted at any path other than `/`."""
+
+    return html.Div(
+        className="pw-page",
+        children=[
+            dcc.Location(id="url", refresh=False),
+
+            # ---- Top bar ------------------------------------------------------
+            html.Header(
+                className="pw-topbar pw-anim-enter",
+                children=[
+                    html.Div(
+                        className="pw-brand",
+                        children=[
+                            _brand_mark(),
+                            html.Div(
+                                className="pw-brand-text",
+                                children=[
+                                    html.Div("Pit Wall Telemetry", className="pw-brand-name"),
+                                    html.Div("F1 comparison console", className="pw-brand-sub"),
+                                ],
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="pw-topbar-context",
+                        children=[
+                            html.Div(id="topbar-context", className="pw-topbar-chips"),
+                            html.Div(id="topbar-session", className="pw-topbar-chips"),
+                        ],
+                    ),
+                    html.Div(id="auth-status"),
+                ],
+            ),
+
+            html.Div(
+                className="pw-shell",
+                children=[
+                    # ---- Control rail --------------------------------------------
+                    html.Aside(
+                        className="pw-sidebar pw-anim-enter pw-anim-enter-1",
+                        children=[
+                            html.Div(
+                                className="pw-rail-group",
+                                children=[
+                                    html.Div("Event", className="pw-rail-title"),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Season", className="pw-label", htmlFor="season-year"),
+                                            dcc.Dropdown(id="season-year", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Grand Prix", className="pw-label", htmlFor="gp-select"),
+                                            dcc.Dropdown(id="gp-select", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Session", className="pw-label", htmlFor="session-select"),
+                                            dcc.Dropdown(id="session-select", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(id="event-meta", className="pw-meta"),
+                                ],
+                            ),
+
+                            html.Div(
+                                className="pw-rail-group",
+                                children=[
+                                    html.Div("Drivers", className="pw-rail-title"),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Driver A", className="pw-label", htmlFor="driver-a"),
+                                            dcc.Dropdown(id="driver-a", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Lap A", className="pw-label", htmlFor="lap-a"),
+                                            dcc.Dropdown(id="lap-a", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Driver B", className="pw-label", htmlFor="driver-b"),
+                                            dcc.Dropdown(id="driver-b", clearable=False),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="pw-field",
+                                        children=[
+                                            html.Label("Lap B", className="pw-label", htmlFor="lap-b"),
+                                            dcc.Dropdown(id="lap-b", clearable=False),
+                                        ],
+                                    ),
+                                ],
+                            ),
+
+                            html.Div(
+                                className="pw-rail-group",
+                                children=[
+                                    html.Div("Data access", className="pw-rail-title"),
+                                    html.P(
+                                        "F1 gates telemetry behind an F1 TV account. Sign in once, "
+                                        "then sessions stream from the API or the local disk cache.",
+                                        className="pw-rail-note",
+                                    ),
+                                    html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
+                                ],
+                            ),
+                        ],
+                    ),
+
+                    # ---- Main column ---------------------------------------------
+                    html.Main(
+                        className="pw-main",
+                        children=[
+                            html.Div(
+                                className="pw-content",
+                                children=[
+                                    # Verdict band
+                                    html.Div(id="driver-cards", className="pw-verdict pw-anim-enter pw-anim-enter-2"),
+
+                                    # KPI strip
+                                    html.Div(id="stats-strip", className="pw-mt-5 pw-anim-enter pw-anim-enter-3"),
+
+                                    # ---- Minitab navigation ----------------------
+                                    minitabs.minitab_nav(),
+
+                                    # Telemetry section
+                                    html.Div(
+                                        id="minitab-section-telemetry",
+                                        className="pw-minitab-section",
+                                        style={"display": "block"},
+                                        children=[
+                                            html.Div(
+                                                className="pw-panel pw-mt-5 pw-anim-enter pw-anim-enter-4",
+                                                children=[
+                                                    html.Div(
+                                                        className="pw-panel-head",
+                                                        children=[
+                                                            html.Div("Synced telemetry", className="pw-panel-title"),
+                                                            html.Div(
+                                                                className="pw-panel-controls",
+                                                                children=[
+                                                                    dcc.Checklist(
+                                                                        id="corner-guides",
+                                                                        options=[{"label": " Corner guides", "value": "on"}],
+                                                                        value=["on"],
+                                                                        className="pw-toggle",
+                                                                        style={"marginLeft": "auto"},
+                                                                    ),
+                                                                    html.Button(
+                                                                        "Replay",
+                                                                        id="btn-replay",
+                                                                        className="pw-btn pw-btn-ghost",
+                                                                        n_clicks=0,
+                                                                        title="Animate the follow-along crosshair",
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-body pw-panel-body-flush",
+                                                        children=[
+                                                            dcc.Loading(
+                                                                id="loading-telemetry",
+                                                                type="circle",
+                                                                color="var(--f1-red-bright)",
+                                                                children=[
+                                                                    dcc.Graph(
+                                                                        id="telemetry-chart",
+                                                                        config={"displayModeBar": False},
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-head",
+                                                        style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                                        children=[
+                                                            html.Div("Lap position", className="pw-panel-title"),
+                                                            html.Div(
+                                                                "Drag to scrub the lap; the map and readout follow.",
+                                                                className="pw-panel-note",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-body",
+                                                        children=[
+                                                            html.Div(
+                                                                className="pw-follow",
+                                                                children=[
+                                                                    html.Div(
+                                                                        className="pw-follow-slider",
+                                                                        children=[
+                                                                            dcc.Slider(
+                                                                                id="follow-slider",
+                                                                                min=0, max=1, step=1, value=0,
+                                                                                marks={},
+                                                                                tooltip={"placement": "bottom", "always_visible": False},
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                            html.Div(id="pos-readout", className="pw-readout pw-mt-3"),
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+
+                                    # Track map section
+                                    html.Div(
+                                        id="minitab-section-track",
+                                        className="pw-minitab-section",
+                                        style={"display": "none"},
+                                        children=[
+                                            html.Div(
+                                                className="pw-panel pw-mt-5 pw-anim-enter pw-anim-enter-5",
+                                                children=[
+                                                    html.Div(
+                                                        className="pw-panel-head",
+                                                        children=[
+                                                            html.Div("Track and advantage", className="pw-panel-title"),
+                                                            html.Div(
+                                                                "Sector margins per corner-to-corner split",
+                                                                className="pw-panel-note",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-body pw-panel-body-flush",
+                                                        children=[
+                                                            dcc.Loading(
+                                                                id="loading-track",
+                                                                type="circle",
+                                                                color="var(--f1-red-bright)",
+                                                                children=[
+                                                                    dcc.Graph(id="track-map", config={"displayModeBar": False}),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(id="track-legend"),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+
+                                    # Corners section
+                                    html.Div(
+                                        id="minitab-section-corners",
+                                        className="pw-minitab-section",
+                                        style={"display": "none"},
+                                        children=[
+                                            html.Div(
+                                                className="pw-panel pw-mt-5 pw-anim-enter pw-anim-enter-5",
+                                                children=[
+                                                    html.Div(
+                                                        className="pw-panel-head",
+                                                        children=[
+                                                            html.Div("Corner breakdown", className="pw-panel-title"),
+                                                            html.Div(
+                                                                "Minimum speed, braking onset, throttle pick-up and local time cost",
+                                                                className="pw-panel-note",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-body pw-panel-body-flush",
+                                                        children=[
+                                                            dcc.Loading(
+                                                                id="loading-corner",
+                                                                type="circle",
+                                                                color="var(--f1-red-bright)",
+                                                                children=[html.Div(id="corner-table")],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-panel-head",
+                                                        style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                                        children=[
+                                                            html.Button(
+                                                                "Export corner CSV",
+                                                                id="btn-download-corner",
+                                                                className="pw-download",
+                                                                n_clicks=0,
+                                                            ),
+                                                            dcc.Download(id="download-corner-csv"),
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+
+                                    # Stints section
+                                    html.Div(
+                                        id="minitab-section-stints",
+                                        className="pw-minitab-section",
+                                        style={"display": "none"},
+                                        children=[
+                                            html.Div(
+                                                className="pw-row pw-row-2-even pw-mt-5 pw-anim-enter pw-anim-enter-6",
+                                                children=[
+                                                    html.Div(
+                                                        className="pw-col",
+                                                        children=[
+                                                            html.Div(
+                                                                className="pw-panel",
+                                                                children=[
+                                                                    html.Div(
+                                                                        className="pw-panel-head",
+                                                                        children=[
+                                                                            html.Div("Tyre stints", className="pw-panel-title"),
+                                                                            html.Div(
+                                                                                "Dots carry compound colour; dotted lines are per-stint linear fits",
+                                                                                className="pw-panel-note",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                    html.Div(
+                                                                        className="pw-panel-body pw-panel-body-flush",
+                                                                        children=[
+                                                                            dcc.Loading(
+                                                                                id="loading-stint",
+                                                                                type="circle",
+                                                                                color="var(--f1-red-bright)",
+                                                                                children=[
+                                                                                    dcc.Graph(id="stint-chart", config={"displayModeBar": False}),
+                                                                                ],
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.Div(
+                                                        className="pw-col",
+                                                        children=[
+                                                            html.Div(
+                                                                className="pw-panel",
+                                                                children=[
+                                                                    html.Div(
+                                                                        className="pw-panel-head",
+                                                                        children=[
+                                                                            html.Div("Stint model", className="pw-panel-title"),
+                                                                            html.Div(
+                                                                                "Minimum three laps per stint",
+                                                                                className="pw-panel-note",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                    html.Div(
+                                                                        className="pw-panel-body pw-panel-body-flush",
+                                                                        children=[
+                                                                            dcc.Loading(
+                                                                                id="loading-stint-table",
+                                                                                type="circle",
+                                                                                color="var(--f1-red-bright)",
+                                                                                children=[html.Div(id="stint-table")],
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                    html.Div(
+                                                                        className="pw-panel-head",
+                                                                        style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
+                                                                        children=[
+                                                                            html.Button(
+                                                                                "Export stint CSV",
+                                                                                id="btn-download-stint",
+                                                                                className="pw-download",
+                                                                                n_clicks=0,
+                                                                                style={"marginRight": "auto"},
+                                                                            ),
+                                                                            dcc.Download(id="download-stint-csv"),
+                                                                            html.Div(
+                                                                                id="compound-offset-caption",
+                                                                                className="pw-panel-note",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+# ============================================================================
+# Root layout — page container routed by pathname
+# ============================================================================
+
 app.layout = html.Div(
-    className="pw-page",
-    children=[
+    [
         dcc.Location(id="url", refresh=False),
-
-        # ---- Top bar ------------------------------------------------------
-        html.Header(
-            className="pw-topbar",
-            children=[
-                html.Div(
-                    className="pw-brand",
-                    children=[
-                        _brand_mark(),
-                        html.Div(
-                            className="pw-brand-text",
-                            children=[
-                                html.Div("Pit Wall Telemetry", className="pw-brand-name"),
-                                html.Div("F1 comparison console", className="pw-brand-sub"),
-                            ],
-                        ),
-                    ],
-                ),
-                html.Div(
-                    className="pw-topbar-context",
-                    children=[
-                        html.Div(id="topbar-context", className="pw-topbar-chips"),
-                        html.Div(id="topbar-session", className="pw-topbar-chips"),
-                    ],
-                ),
-                html.Div(id="auth-status"),
-            ],
-        ),
-
-        html.Div(
-            className="pw-shell",
-            children=[
-                # ---- Control rail --------------------------------------------
-                html.Aside(
-                    className="pw-sidebar",
-                    children=[
-                        html.Div(
-                            className="pw-rail-group",
-                            children=[
-                                html.Div("Event", className="pw-rail-title"),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Season", className="pw-label", htmlFor="season-year"),
-                                        dcc.Dropdown(id="season-year", clearable=False),
-                                    ],
-                                ),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Grand Prix", className="pw-label", htmlFor="gp-select"),
-                                        dcc.Dropdown(id="gp-select", clearable=False),
-                                    ],
-                                ),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Session", className="pw-label", htmlFor="session-select"),
-                                        dcc.Dropdown(id="session-select", clearable=False),
-                                    ],
-                                ),
-                                html.Div(id="event-meta", className="pw-meta"),
-                            ],
-                        ),
-
-                        html.Div(
-                            className="pw-rail-group",
-                            children=[
-                                html.Div("Drivers", className="pw-rail-title"),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Driver A", className="pw-label", htmlFor="driver-a"),
-                                        dcc.Dropdown(id="driver-a", clearable=False),
-                                    ],
-                                ),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Lap A", className="pw-label", htmlFor="lap-a"),
-                                        dcc.Dropdown(id="lap-a", clearable=False),
-                                    ],
-                                ),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Driver B", className="pw-label", htmlFor="driver-b"),
-                                        dcc.Dropdown(id="driver-b", clearable=False),
-                                    ],
-                                ),
-                                html.Div(
-                                    className="pw-field",
-                                    children=[
-                                        html.Label("Lap B", className="pw-label", htmlFor="lap-b"),
-                                        dcc.Dropdown(id="lap-b", clearable=False),
-                                    ],
-                                ),
-                            ],
-                        ),
-
-                        html.Div(
-                            className="pw-rail-group",
-                            children=[
-                                html.Div("Data access", className="pw-rail-title"),
-                                html.P(
-                                    "F1 gates telemetry behind an F1 TV account. Sign in once, "
-                                    "then sessions stream from the API or the local disk cache.",
-                                    className="pw-rail-note",
-                                ),
-                                html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
-                            ],
-                        ),
-                    ],
-                ),
-
-                # ---- Main column ---------------------------------------------
-                html.Main(
-                    className="pw-main",
-                    children=[
-                        html.Div(
-                            className="pw-content",
-                            children=[
-                                # Verdict band
-                                html.Div(id="driver-cards", className="pw-verdict"),
-
-                                # KPI strip
-                                html.Div(id="stats-strip", className="pw-mt-5"),
-
-                                # Telemetry
-                                html.Div(
-                                    className="pw-panel pw-mt-5",
-                                    children=[
-                                        html.Div(
-                                            className="pw-panel-head",
-                                            children=[
-                                                html.Div("Synced telemetry", className="pw-panel-title"),
-                                                dcc.Checklist(
-                                                    id="corner-guides",
-                                                    options=[{"label": " Corner guides", "value": "on"}],
-                                                    value=["on"],
-                                                    className="pw-toggle",
-                                                    style={"marginLeft": "auto"},
-                                                ),
-                                            ],
-                                        ),
-                                        html.Div(
-                                            className="pw-panel-body pw-panel-body-flush",
-                                            children=[
-                                                dcc.Graph(
-                                                    id="telemetry-chart",
-                                                    config={"displayModeBar": False},
-                                                ),
-                                            ],
-                                        ),
-                                        html.Div(
-                                            className="pw-panel-head",
-                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
-                                            children=[
-                                                html.Div(
-                                                    "Lap position",
-                                                    className="pw-panel-title",
-                                                ),
-                                                html.Div(
-                                                    "Drag to scrub the lap; the map and readout follow.",
-                                                    className="pw-panel-note",
-                                                ),
-                                            ],
-                                        ),
-                                        html.Div(
-                                            className="pw-panel-body",
-                                            children=[
-                                                html.Div(
-                                                    className="pw-follow",
-                                                    children=[
-                                                        html.Div(
-                                                            className="pw-follow-slider",
-                                                            children=[
-                                                                dcc.Slider(
-                                                                    id="follow-slider",
-                                                                    min=0, max=1, step=1, value=0,
-                                                                    marks={},
-                                                                    tooltip={"placement": "bottom", "always_visible": False},
-                                                                ),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                ),
-                                                html.Div(id="pos-readout", className="pw-readout pw-mt-3"),
-                                            ],
-                                        ),
-                                    ],
-                                ),
-
-                                # Track map + corner table
-                                html.Div(
-                                    className="pw-row pw-row-2 pw-mt-5",
-                                    children=[
-                                        html.Div(
-                                            className="pw-col",
-                                            children=[
-                                                html.Div(
-                                                    className="pw-panel",
-                                                    children=[
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            children=[
-                                                                html.Div("Track and advantage", className="pw-panel-title"),
-                                                                html.Div(
-                                                                    "Sector margins per corner-to-corner split",
-                                                                    className="pw-panel-note",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-body pw-panel-body-flush",
-                                                            children=[
-                                                                dcc.Graph(id="track-map", config={"displayModeBar": False}),
-                                                            ],
-                                                        ),
-                                                        html.Div(id="track-legend"),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                        html.Div(
-                                            className="pw-col",
-                                            children=[
-                                                html.Div(
-                                                    className="pw-panel",
-                                                    children=[
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            children=[
-                                                                html.Div("Corner breakdown", className="pw-panel-title"),
-                                                                html.Div(
-                                                                    "Minimum speed, braking onset, throttle pick-up and local time cost",
-                                                                    className="pw-panel-note",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-body pw-panel-body-flush",
-                                                            children=[html.Div(id="corner-table")],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
-                                                            children=[
-                                                                html.Button(
-                                                                    "Export corner CSV",
-                                                                    id="btn-download-corner",
-                                                                    className="pw-download",
-                                                                    n_clicks=0,
-                                                                ),
-                                                                dcc.Download(id="download-corner-csv"),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                    ],
-                                ),
-
-                                # Stints
-                                html.Div(
-                                    className="pw-row pw-row-2-even pw-mt-5",
-                                    children=[
-                                        html.Div(
-                                            className="pw-col",
-                                            children=[
-                                                html.Div(
-                                                    className="pw-panel",
-                                                    children=[
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            children=[
-                                                                html.Div("Tyre stints", className="pw-panel-title"),
-                                                                html.Div(
-                                                                    "Dots carry compound colour; dotted lines are per-stint linear fits",
-                                                                    className="pw-panel-note",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-body pw-panel-body-flush",
-                                                            children=[
-                                                                dcc.Graph(id="stint-chart", config={"displayModeBar": False}),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                        html.Div(
-                                            className="pw-col",
-                                            children=[
-                                                html.Div(
-                                                    className="pw-panel",
-                                                    children=[
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            children=[
-                                                                html.Div("Stint model", className="pw-panel-title"),
-                                                                html.Div(
-                                                                    "Minimum three laps per stint",
-                                                                    className="pw-panel-note",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-body pw-panel-body-flush",
-                                                            children=[html.Div(id="stint-table")],
-                                                        ),
-                                                        html.Div(
-                                                            className="pw-panel-head",
-                                                            style={"borderTop": "1px solid var(--pit-line)", "borderBottom": "none"},
-                                                            children=[
-                                                                html.Button(
-                                                                    "Export stint CSV",
-                                                                    id="btn-download-stint",
-                                                                    className="pw-download",
-                                                                    n_clicks=0,
-                                                                    style={"marginRight": "auto"},
-                                                                ),
-                                                                dcc.Download(id="download-stint-csv"),
-                                                                html.Div(
-                                                                    id="compound-offset-caption",
-                                                                    className="pw-panel-note",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                    ],
-                                ),
-                            ],
-                        ),
-                    ],
-                ),
-            ],
-        ),
-    ],
+        html.Div(id="page-container"),
+    ]
 )
 
+
+@app.callback(
+    Output("page-container", "children"),
+    Input("url", "pathname"),
+)
+def _route(pathname):
+    """Serve the landing page at `/` and the dashboard everywhere else."""
+    if pathname in (None, "", "/", "/landing"):
+        return landing.landing_layout()
+    return dashboard_layout()
+
+
+# ============================================================================
+# Landing page CTAs
+# ============================================================================
+
+@app.callback(
+    Output("url", "pathname"),
+    Input("btn-open-console", "n_clicks"),
+    Input("btn-launch-dashboard", "n_clicks"),
+    Input("btn-seasons", "n_clicks"),
+    prevent_initial_call=True,
+)
+def _launch_console(*_):
+    return "/dash"
+
+
+# ============================================================================
+# Minitab switching — toggles visibility of the four sections
+# ============================================================================
+
+_MINITAB_SECTION_IDS = [
+    "minitab-section-telemetry",
+    "minitab-section-track",
+    "minitab-section-corners",
+    "minitab-section-stints",
+]
+
+_MINITAB_BUTTON_IDS = [
+    "minitab-telemetry",
+    "minitab-track",
+    "minitab-corners",
+    "minitab-stints",
+]
+
+
+@app.callback(
+    [Output(f"minitab-section-{key}", "style") for key in ("telemetry", "track", "corners", "stints")],
+    [Input(f"minitab-{key}", "n_clicks") for key in ("telemetry", "track", "corners", "stints")],
+    prevent_initial_call=True,
+)
+def _switch_minitab(*clicks):
+    ctx = callback_context
+    if not ctx.triggered:
+        active = "telemetry"
+    else:
+        triggered = ctx.triggered_id
+        active = triggered.replace("minitab-", "") if triggered else "telemetry"
+    styles = []
+    for key in ("telemetry", "track", "corners", "stints"):
+        styles.append({"display": "block"} if key == active else {"display": "none"})
+    return styles
+
+
+# ============================================================================
+# Existing dashboard callbacks (unchanged logic)
+# ============================================================================
 
 @app.callback(
     Output("season-year", "options"),
@@ -777,7 +932,7 @@ def _driver_card_html(candidates, session, year, event, driver_code: str,
 
 
 def _lap_readout(session, driver, lap_label):
-    """(label, seconds) for the selected lap; falls back to the best lap."""
+    """"(label, seconds) for the selected lap; falls back to the best lap."""
     try:
         lap = _resolve_lap(session, lap_label, driver)
     except Exception:
@@ -825,9 +980,9 @@ def _render_driver_cards(year, event, code, driver_a, driver_b, lap_a, lap_b):
         ],
     )
     return [
-        html.Div(className="pw-verdict-side", children=card_a),
+        html.Div(className="pw-verdict-side pw-content-update", children=card_a),
         divider,
-        html.Div(className="pw-verdict-side", children=card_b),
+        html.Div(className="pw-verdict-side pw-content-update", children=card_b),
     ]
 
 
@@ -957,10 +1112,18 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         highlight=None,
         follow_distance=fd,
     )
+    # --- animation frames: sweep the follow markers across all rows ----------
+    telemetry_frames = build_telemetry_frames(aligned, dist_min, dist_max)
+    telemetry_fig.frames = telemetry_frames
+    add_animation_controls(telemetry_fig)
+
     track_fig = track_map_figure(
         aligned, bundle["corners_df"], bundle["rotation"],
         bundle["sectors"], highlight_distance=None, follow_distance=fd,
     )
+    track_frames = build_track_map_frames(aligned, bundle["rotation"], dist_min, dist_max)
+    track_fig.frames = track_frames
+    add_animation_controls(track_fig)
 
     lap_times = bundle["lap_times"]
     summary = bundle["summary"].set_index("driver")
@@ -977,7 +1140,7 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         verdict_text = f"{driver_a} faster by {abs(delta):.3f} s"
 
     stats = html.Div(
-        className="pw-stats",
+        className="pw-stats pw-content-update",
         children=[
             html.Div(className="pw-stat", children=[
                 html.Span(f"{driver_a} lap time", className="pw-stat-k"),
