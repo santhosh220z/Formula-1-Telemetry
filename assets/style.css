@@ -84,6 +84,17 @@
   --t-fast: 120ms;
   --t-base: 180ms;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --pit-motion-fast: 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --pit-motion-normal: 300ms cubic-bezier(0.16, 1, 0.3, 1);
+  --pit-motion-slow: 500ms cubic-bezier(0.16, 1, 0.3, 1);
+  --pit-motion-stagger: 50ms;
+
+  /* Hero / landing (Decide/Learn surface) */
+  --pit-radius-hero: 24px;
+
+  /* Minitab */
+  --pit-minitab-active: var(--f1-red-bright);
+  --pit-minitab-inactive: var(--pit-muted);
 }
 
 /* ---- Reset --------------------------------------------------------------- */
@@ -1306,6 +1317,223 @@ body *::-webkit-scrollbar-thumb:hover {
   }
 }
 
+/* ---- Animation keyframes ------------------------------------------------- */
+
+@keyframes pw-fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pw-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes pw-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes pw-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@keyframes pw-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- Entrance animations (page load) ------------------------------------ */
+
+.pw-anim-enter {
+  animation: pw-fade-in-up 400ms var(--ease) both;
+}
+
+.pw-anim-enter-1 { animation-delay: 40ms; }
+.pw-anim-enter-2 { animation-delay: 80ms; }
+.pw-anim-enter-3 { animation-delay: 120ms; }
+.pw-anim-enter-4 { animation-delay: 160ms; }
+.pw-anim-enter-5 { animation-delay: 200ms; }
+.pw-anim-enter-6 { animation-delay: 240ms; }
+.pw-anim-enter-7 { animation-delay: 280ms; }
+.pw-anim-enter-8 { animation-delay: 320ms; }
+
+.pw-anim-slide-left {
+  animation: pw-slide-in-left 350ms var(--ease) both;
+}
+
+/* ---- Hover enhancements ------------------------------------------------- */
+
+.pw-panel {
+  transition: border-color var(--t-base) var(--ease),
+              box-shadow var(--t-base) var(--ease);
+}
+
+.pw-panel:hover {
+  border-color: var(--pit-line-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.pw-driver-card {
+  transition: border-color var(--t-base) var(--ease),
+              background var(--t-base) var(--ease),
+              transform var(--t-base) var(--ease);
+}
+
+.pw-driver-card:hover {
+  transform: translateY(-2px);
+}
+
+.pw-stat {
+  transition: background var(--t-fast) var(--ease);
+}
+
+.pw-stat:hover {
+  background: var(--pit-panel-2);
+}
+
+/* ---- Button press feedback --------------------------------------------- */
+
+button,
+.pw-download,
+a[role="button"] {
+  transition: transform var(--t-fast) var(--ease),
+              background var(--t-fast) var(--ease),
+              border-color var(--t-fast) var(--ease);
+}
+
+button:active,
+.pw-download:active,
+a[role="button"]:active {
+  transform: scale(0.97);
+}
+
+/* ---- Loading skeleton (shimmer) ----------------------------------------- */
+
+.pw-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--pit-panel-2) 0%,
+    var(--pit-panel-3) 50%,
+    var(--pit-panel-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: pw-shimmer 1.5s ease-in-out infinite;
+  border-radius: var(--radius-control);
+}
+
+.pw-skeleton-chart {
+  min-height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.pw-skeleton-chart::after {
+  content: "";
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--pit-panel-4);
+  border-top-color: var(--f1-red);
+  border-radius: 50%;
+  animation: pw-spin 0.8s linear infinite;
+}
+
+/* ---- Loading spinner ---------------------------------------------------- */
+
+.pw-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--pit-panel-4);
+  border-top-color: var(--f1-red);
+  border-radius: 50%;
+  animation: pw-spin 0.6s linear infinite;
+}
+
+.pw-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 10, 15, 0.7);
+  backdrop-filter: blur(2px);
+  z-index: 10;
+  border-radius: inherit;
+}
+
+/* ---- Content update fade ------------------------------------------------ */
+
+.pw-content-update {
+  animation: pw-fade-in-up 250ms var(--ease) both;
+}
+
+/* ---- Dropdown menu animation -------------------------------------------- */
+
+.Select-menu-outer {
+  animation: pw-fade-in-up 150ms var(--ease) both;
+  transform-origin: top center;
+}
+
+/* ---- Table row entrance (for dynamic tables) ---------------------------- */
+
+.pw-table tbody tr {
+  animation: pw-fade-in-up 200ms var(--ease) both;
+}
+
+.pw-table tbody tr:nth-child(1) { animation-delay: 0ms; }
+.pw-table tbody tr:nth-child(2) { animation-delay: 30ms; }
+.pw-table tbody tr:nth-child(3) { animation-delay: 60ms; }
+.pw-table tbody tr:nth-child(4) { animation-delay: 90ms; }
+.pw-table tbody tr:nth-child(5) { animation-delay: 120ms; }
+.pw-table tbody tr:nth-child(6) { animation-delay: 150ms; }
+.pw-table tbody tr:nth-child(7) { animation-delay: 180ms; }
+.pw-table tbody tr:nth-child(8) { animation-delay: 210ms; }
+.pw-table tbody tr:nth-child(9) { animation-delay: 240ms; }
+.pw-table tbody tr:nth-child(10) { animation-delay: 270ms; }
+.pw-table tbody tr:nth-child(n+11) { animation-delay: 300ms; }
+
+/* ---- Status chip live pulse --------------------------------------------- */
+
+.pw-status-chip.is-live .pw-dot {
+  animation: pw-pulse 2s ease-in-out infinite;
+}
+
+/* ---- Error shake (subtle) ----------------------------------------------- */
+
+@keyframes pw-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+.pw-error {
+  animation: pw-shake 200ms ease-in-out both;
+}
+
 /* ---- Motion preferences -------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -1316,5 +1544,646 @@ body *::-webkit-scrollbar-thumb:hover {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* =========================================================================
+   Landing page — Decide/Learn surface (hero, features, sessions, CTA)
+   Mirrors tokens in components/theme.py (HERO_*, RADIUS_HERO).
+   ========================================================================= */
+
+.pw-landing {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--pit-bg);
+  color: var(--pit-text);
+}
+
+/* ---- Hero ---------------------------------------------------------------- */
+
+.pw-hero {
+  position: relative;
+  padding: var(--s20) var(--s8) var(--s16);
+  overflow: hidden;
+}
+
+.pw-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(600px 400px at 80% -10%, rgba(225, 6, 0, 0.10), transparent 60%),
+    radial-gradient(500px 300px at 10% 110%, rgba(255, 46, 31, 0.06), transparent 50%);
+  pointer-events: none;
+}
+
+.pw-hero-inner {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 0 var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s8);
+  position: relative;
+  z-index: 1;
+}
+
+.pw-hero-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.pw-hero-brand-mark {
+  width: 34px;
+  height: 32px;
+  display: block;
+}
+
+.pw-hero-brand-name {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  padding-top: 4px;
+}
+
+.pw-hero-copy {
+  max-width: 72ch;
+}
+
+.pw-hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--pit-text);
+  margin: 0 0 var(--s4) 0;
+  text-transform: uppercase;
+}
+
+.pw-hero-sub {
+  font-size: 1.125rem;
+  line-height: 1.6;
+  color: var(--pit-text-body);
+  margin: 0 0 var(--s6) 0;
+}
+
+.pw-hero-cta {
+  display: flex;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+
+/* ---- Buttons ------------------------------------------------------------- */
+
+.pw-btn-primary {
+  background: var(--f1-red-bright);
+  color: #ffffff;
+  border: none;
+  padding: var(--s3) var(--s6);
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-radius: var(--radius-control);
+  text-decoration: none;
+}
+
+.pw-btn-primary:hover {
+  background: var(--f1-red);
+  box-shadow: 0 0 24px rgba(225, 6, 0, 0.35);
+}
+
+.pw-btn-ghost {
+  background: transparent;
+  color: var(--pit-text-body);
+  border: 1px solid var(--pit-line-strong);
+  padding: var(--s2) var(--s5);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-radius: var(--radius-control);
+  text-decoration: none;
+}
+
+.pw-btn-ghost:hover {
+  border-color: var(--f1-red-bright);
+  color: var(--pit-text);
+}
+
+/* ---- Section headings ---------------------------------------------------- */
+
+.pw-section-head {
+  text-align: center;
+  max-width: 64ch;
+  margin: 0 auto var(--s10);
+}
+
+.pw-section-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  margin: 0 0 var(--s2) 0;
+}
+
+.pw-section-sub {
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--pit-muted);
+  margin: 0;
+}
+
+/* ---- Features grid ------------------------------------------------------- */
+
+.pw-features {
+  padding: var(--s16) var(--s8);
+  background: var(--pit-bg);
+}
+
+.pw-feature-grid {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 0 var(--s4);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--s6);
+}
+
+.pw-feature-card {
+  padding: var(--s6) var(--s5);
+  border: 1px solid var(--pit-line);
+  border-radius: var(--radius-card);
+  background: var(--pit-panel);
+}
+
+.pw-feature-title {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  margin: 0 0 var(--s3) 0;
+}
+
+.pw-feature-body {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: var(--pit-text-body);
+  margin: 0 0 var(--s4) 0;
+}
+
+.pw-feature-chips {
+  display: flex;
+  gap: var(--s1);
+  flex-wrap: wrap;
+}
+
+.pw-feature-chip {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--f1-red-bright);
+  border: 1px solid rgba(255, 46, 31, 0.25);
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* ---- Sessions / seasons slides ------------------------------------------ */
+
+.pw-sessions {
+  padding: var(--s16) var(--s8);
+  background: var(--pit-panel);
+}
+
+.pw-session-slides {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 0 var(--s4);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--s5);
+}
+
+.pw-session-slide {
+  padding: var(--s5);
+  border: 1px solid var(--pit-line);
+  border-radius: var(--radius-card);
+  background: var(--pit-bg);
+}
+
+.pw-session-year {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--f1-red-bright);
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--s2) 0;
+}
+
+.pw-session-label {
+  font-size: 0.85rem;
+  color: var(--pit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin: 0 0 var(--s4) 0;
+}
+
+.pw-session-drivers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.pw-session-driver {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--pit-text-body);
+  border: 1px solid var(--pit-line);
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  background: var(--pit-panel-2);
+}
+
+/* ---- CTA band ------------------------------------------------------------ */
+
+.pw-cta {
+  padding: var(--s16) var(--s8);
+  background: var(--pit-bg);
+}
+
+.pw-cta-card {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--s10) var(--s8);
+  border: 1px solid var(--pit-line-strong);
+  border-radius: var(--radius-hero);
+  background: var(--pit-panel);
+  text-align: center;
+}
+
+.pw-cta-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+  font-weight: 700;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--s3) 0;
+}
+
+.pw-cta-sub {
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--pit-text-body);
+  margin: 0 0 var(--s6) 0;
+  max-width: 60ch;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* =========================================================================
+   Minitab navigation (telemetry panel tabbed sub-views)
+   ========================================================================= */
+
+.pw-minitab-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s3) 0 var(--s2);
+  border-bottom: 1px solid var(--pit-line);
+  margin-bottom: var(--s4);
+}
+
+.pw-minitab-label {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--pit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.pw-minitab-items {
+  display: flex;
+  gap: var(--s6);
+}
+
+.pw-minitab {
+  position: relative;
+  color: var(--pit-muted);
+  transition: color var(--pit-motion-fast);
+  cursor: pointer;
+  padding: 4px 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: none;
+  border: none;
+}
+
+.pw-minitab:hover {
+  color: var(--pit-text-body);
+}
+
+.pw-minitab.is-active {
+  color: var(--pit-minitab-active);
+  font-weight: 600;
+}
+
+.pw-minitab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  background: var(--pit-minitab-active);
+  border-radius: 1px;
+}
+
+.pw-minitab-section {
+  animation: pw-fade-up var(--pit-motion-normal) forwards;
+}
+
+/* ---- Panel controls row (replay button + checkbox) ---------------------- */
+
+.pw-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+
+.pw-panel-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+/* ---- Responsive ---------------------------------------------------------- */
+
+@media (max-width: 1024px) {
+  .pw-hero-cta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pw-btn-primary, .pw-btn-ghost {
+    width: 100%;
+    text-align: center;
+  }
+  .pw-feature-grid {
+    grid-template-columns: 1fr;
+  }
+  .pw-session-slides {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .pw-hero {
+    padding: var(--s12) var(--s4) var(--s10);
+  }
+  .pw-hero-title {
+    font-size: 1.75rem;
+  }
+  .pw-minitab-items {
+    gap: var(--s3);
+  }
+  .pw-minitab {
+    font-size: 0.8rem;
+    padding: 3px 0;
+  }
+}
+
+/* =========================================================================
+   Login page — public route, F1 TV authentication gate
+   ========================================================================= */
+
+.pw-login-page {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pit-bg);
+  color: var(--pit-text);
+  padding: var(--s4);
+}
+
+.pw-login-wrapper {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  justify-content: center;
+}
+
+.pw-login-card {
+  width: 100%;
+  padding: var(--s10) var(--s8);
+  border: 1px solid var(--pit-line);
+  border-radius: var(--radius-card);
+  background: var(--pit-panel);
+}
+
+.pw-login-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s6);
+}
+
+.pw-login-brand-mark {
+  width: 34px;
+  height: 32px;
+  display: block;
+}
+
+.pw-login-brand-name {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.pw-login-brand-sub {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--pit-muted);
+  margin-top: 2px;
+}
+
+.pw-login-title {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--pit-text);
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  margin: 0 0 var(--s2) 0;
+}
+
+.pw-login-sub {
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--pit-text-body);
+  margin: 0 0 var(--s6) 0;
+}
+
+/* ---- Error state --------------------------------------------------------- */
+
+.pw-login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s5);
+  border-radius: var(--radius-control);
+  background: rgba(255, 46, 31, 0.10);
+  border: 1px solid rgba(255, 46, 31, 0.30);
+}
+
+.pw-login-error-icon {
+  font-size: 1.1rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.pw-login-error-msg {
+  font-size: 0.85rem;
+  color: var(--pit-danger);
+  line-height: 1.4;
+}
+
+/* ---- Form ---------------------------------------------------------------- */
+
+.pw-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  margin-bottom: var(--s6);
+}
+
+.pw-login-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.pw-login-label {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--pit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.pw-login-input {
+  width: 100%;
+  padding: var(--s3) var(--s4);
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  color: var(--pit-text);
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  border-radius: var(--radius-control);
+  box-sizing: border-box;
+}
+
+.pw-login-input:focus {
+  outline: none;
+  border-color: var(--f1-red-bright);
+  box-shadow: 0 0 0 3px rgba(255, 46, 31, 0.15);
+}
+
+.pw-login-input::placeholder {
+  color: var(--pit-faint);
+}
+
+.pw-login-submit {
+  width: 100%;
+  padding: var(--s3);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ---- Hint ---------------------------------------------------------------- */
+
+.pw-login-hint {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  font-size: 0.85rem;
+  color: var(--pit-muted);
+  margin-bottom: var(--s5);
+  flex-wrap: wrap;
+}
+
+.pw-login-hint-code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--pit-text-body);
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line);
+  border-radius: var(--radius-control);
+  padding: 2px 8px;
+  overflow: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---- Back ---------------------------------------------------------------- */
+
+.pw-login-back {
+  display: flex;
+  justify-content: center;
+}
+
+.pw-login-back-link {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--pit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  padding: var(--s1) var(--s3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  transition: color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.pw-login-back-link:hover {
+  color: var(--pit-text);
+  border-color: var(--pit-line-strong);
+}
+
+/* ---- Responsive ---------------------------------------------------------- */
+
+@media (max-width: 480px) {
+  .pw-login-card {
+    padding: var(--s8) var(--s4);
   }
 }

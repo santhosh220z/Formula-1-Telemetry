@@ -10,7 +10,7 @@
 |------|-------|----------|
 | ENERGY | 1 | Single dominant accent (F1 red) used only for emphasis |
 | RHYTHM | 1 | 4 px base spacing, consistent vertical rhythm in panels |
-| MOTION | 1 | Follow-along crosshair + lap-position slider are the only animated elements |
+| MOTION | 1 | Entrance fades, hover lifts, loading spinners, and crosshair follow; no autoplay or decorative motion |
 
 **Identity motif**: Timing-tower numerals, hairline dividers, driver-colour coding, red identity stripe across the top bar.
 
@@ -111,6 +111,14 @@ Type scale uses a major-third ratio (1.25) with a 16 px base. Line height 1.5 fo
 | Focus ring | 120 ms | same |
 | Slider drag / crosshair follow | 0 ms (instant) | — |
 | Panel hover lift | 180 ms | same |
+| Page entrance (staggered) | 400 ms | `cubic-bezier(0.16, 1, 0.3, 1)` |
+| Content update fade | 250 ms | same |
+| Dropdown menu open | 150 ms | same |
+| Loading spinner | 600 ms linear | continuous |
+| Skeleton shimmer | 1500 ms ease-in-out | continuous |
+| Status chip pulse | 2000 ms ease-in-out | continuous |
+| Error shake | 200 ms ease-in-out | both |
+| Button press | 120 ms | `cubic-bezier(0.16, 1, 0.3, 1)` |
 | `prefers-reduced-motion` | **All transitions disabled** | — |
 
 ---

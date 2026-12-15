@@ -153,3 +153,24 @@ def rgba(color: str, alpha: float) -> str:
     if rgb is None:
         return MUTED
     return "rgba({},{},{},{})".format(*rgb, alpha)
+
+
+# ---------------------------------------------------------------------------
+# Landing page tokens (Decide/Learn surface — hero + features + CTA)
+# Mirrors in assets/style.css as --pit-hero-* / --pit-motion-*
+# ---------------------------------------------------------------------------
+
+HERO_BG = BG                                  # #0A0A0F — hero merges into console
+HERO_ACCENT = ACCENT                          # #FF2E1F — accessible F1 red
+HERO_ACCENT_SOFT = ACCENT_SOFT                # rgba(225,6,0,0.14) — highlight windows
+SURFACE_GLASS = "rgba(21, 21, 30, 0.82)"     # subtle panel, not glassmorphism
+RADIUS_HERO = "24px"                          # hero section only; dashboard keeps 10px
+
+# Motion / animation timing tokens (150-300ms micro, 200-400ms meso, 400-700ms macro)
+MOTION_FAST = "150ms cubic-bezier(0.16, 1, 0.3, 1)"
+MOTION_NORMAL = "300ms cubic-bezier(0.16, 1, 0.3, 1)"
+MOTION_SLOW = "500ms cubic-bezier(0.16, 1, 0.3, 1)"
+MOTION_STAGGER = "50ms"
+
+MINITAB_ACTIVE = ACCENT
+MINITAB_INACTIVE = MUTED
