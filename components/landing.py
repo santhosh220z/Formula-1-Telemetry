@@ -6,9 +6,9 @@ Self-contained Dash layout served at `/`; the dashboard lives at `/dash`.
 
 from __future__ import annotations
 
-from dash import html, dcc
+import base64
 
-from components import theme
+from dash import html
 
 _BRAND_MARK_SVG = """
 <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"34\" height=\"32\" viewBox=\"0 0 31 32\">
@@ -23,8 +23,6 @@ def landing_layout() -> html.Div:
     return html.Div(
         className="pw-landing",
         children=[
-            dcc.Location(id="landing-url", refresh=False),
-
             # ---- Hero ---------------------------------------------------------
             html.Header(
                 className="pw-hero pw-anim-enter",
@@ -37,7 +35,7 @@ def landing_layout() -> html.Div:
                                 children=[
                                     html.Img(
                                         src="data:image/svg+xml;base64,"
-                                        + __import__("base64").b64encode(
+                                        + base64.b64encode(
                                             _BRAND_MARK_SVG.encode("utf-8")
                                         ).decode("ascii"),
                                         alt="Pit Wall Telemetry mark",
@@ -193,9 +191,6 @@ def landing_layout() -> html.Div:
                     ),
                 ],
             ),
-
-            # ---- Navigation trigger (hidden store + redirect) ------------------
-            html.Div(id="landing-redirect", style={"display": "none"}),
         ],
     )
 

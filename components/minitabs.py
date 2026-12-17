@@ -1,13 +1,12 @@
-"""Minitab wrapper for the telemetry panel.
+"""Minitab navigation for the telemetry panel.
 
-Replaces the vertical stack of chart → track map → corners → stints with
-tabbed sub-views inside a single panel. Switching tabs swaps children of
-`minitab-content` — no layout shift, no page reload.
+Renders the tab strip that toggles visibility of the four telemetry sections
+(telemetry, track map, corners, stints) via `_switch_minitab` in `app.py`.
 """
 
 from __future__ import annotations
 
-from dash import html, dcc
+from dash import html
 
 TABS = [
     ("telemetry", "Telemetry"),
@@ -18,19 +17,17 @@ TABS = [
 
 
 def minitab_nav() -> html.Div:
-    """The tab strip rendered inside the telemetry panel head."""
-    items = []
-    for i, (key, label) in enumerate(TABS):
-        active = "is-active" if i == 0 else ""
-        items.append(
-            html.Div(
-                label,
-                id=f"minitab-{key}",
-                className=f"pw-minitab {active}",
-                n_clicks=0,
-                **{"data-tab": key},
-            )
+    """The tab strip rendered above the telemetry sections."""
+    items = [
+        html.Button(
+            label,
+            id=f"minitab-{key}",
+            className="pw-minitab is-active" if i == 0 else "pw-minitab",
+            n_clicks=0,
+            type="button",
         )
+        for i, (key, label) in enumerate(TABS)
+    ]
     return html.Div(
         className="pw-minitab-nav",
         children=[
@@ -38,15 +35,3 @@ def minitab_nav() -> html.Div:
             html.Div(items, className="pw-minitab-items"),
         ],
     )
-
-
-def minitab_content() -> html.Div:
-    """Placeholder div whose children are swapped by the tab callback."""
-    return html.Div(id="minitab-content", className="pw-minitab-content")
-
-
-def tab_label_for(key: str) -> str:
-    for k, label in TABS:
-        if k == key:
-            return label
-    return key

@@ -1,7 +1,7 @@
 import base64
 import datetime
 import os
-import subprocess
+from urllib.parse import parse_qs, quote
 
 import dash
 from dash import dcc, html, Input, Output, State, no_update, callback_context
@@ -22,7 +22,7 @@ from components.animated_figures import (
     build_track_map_frames,
     add_animation_controls,
 )
-from core import session_manager, telemetry_resampler
+from core import f1_auth, session_manager, telemetry_resampler
 from core.telemetry_resampler import values_at_distance
 from core.summary import lap_summary
 
@@ -60,59 +60,126 @@ app.title = "Pit Wall Telemetry"
 app.server.secret_key = os.environ.get(
     "PIT_WALL_SECRET_KEY", "pit-wall-dev-secret-change-in-production"
 )
+app.server.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+)
 
 _PUBLIC_PATHS = ("/", "/login", "/auth/login", "/auth/logout")
+_OPEN_PREFIXES = ("/assets/", "/_reload-hash", "/_favicon.ico")
+# Dash callback outputs the anonymous landing/login shell may invoke.
+_ANON_OUTPUTS = {"page-container.children", "url.pathname"}
+
+_LOGIN_ERRORS = {
+    "1": "Please sign in to access the console.",
+    "expired": "Your F1 TV session expired. Sign in again.",
+    "missing": "Enter your F1 TV email and password.",
+    "server": "Sign-in failed unexpectedly. Try again.",
+}
+
+# Last known F1 TV authentication posture, surfaced in the top bar.
+_AUTH_STATE = {"mode": "unknown"}
 
 
 def _is_authenticated() -> bool:
     return bool(flask_session.get("authenticated"))
 
 
-def _validate_f1tv_auth() -> tuple[bool, str]:
-    """Return (ok, message) whether an F1 TV auth token is valid."""
+def _auth_check() -> tuple[bool, str]:
+    """Return (usable, error_code) for the stored F1 TV token."""
     try:
-        result = subprocess.run(
-            ["venv\\Scripts\\python", "-m", "fastf1", "auth", "f1tv", "--status"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            cwd=os.path.dirname(os.path.abspath(__file__)),
-        )
-        output = (result.stdout + result.stderr).lower()
-        if result.returncode == 0 and ("authenticated" in output or "valid" in output):
-            return True, "F1 TV authenticated"
-        return False, (
-            "No valid F1 TV session. Run: "
-            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"
-        )
-    except Exception as exc:
-        return False, f"Auth check failed: {exc}"
+        status = f1_auth.status()
+    except Exception:
+        return False, "server"
+    if not status.get("valid"):
+        return False, "expired" if status.get("has_token") else "missing"
+    return True, ""
+
+
+def _safe_next(candidate) -> str:
+    """Only allow local dashboard paths as the post-login target."""
+    if not candidate:
+        return "/dash"
+    candidate = str(candidate)
+    path = candidate.split("?", 1)[0]
+    if (
+        not candidate.startswith("/")
+        or candidate[1:2] in ("/", "\\")
+        or any(ord(ch) < 32 for ch in candidate)
+        or path in ("/login", "/auth/login", "/auth/logout", "/")
+    ):
+        return "/dash"
+    return candidate
 
 
 @app.server.before_request
 def _auth_guard():
     """Block unauthenticated access to every route except public ones."""
     path = flask_request.path
-    if path in _PUBLIC_PATHS or path.startswith(("/_dash-", "/assets/")):
+    if path in _PUBLIC_PATHS or path.startswith(_OPEN_PREFIXES):
         return None
+    if path.startswith("/_dash-"):
+        if _is_authenticated():
+            pass  # authenticated Dash routes still go through the token check
+        elif path == "/_dash-update-component":
+            payload = flask_request.get_json(silent=True) or {}
+            if str(payload.get("output", "")) in _ANON_OUTPUTS:
+                return None
+            return flask_redirect("/login?next=%2Fdash")
+        else:
+            return None  # layout/dependencies/suites render the public shell
     if not _is_authenticated():
-        return flask_redirect("/login")
+        target = path
+        if flask_request.query_string:
+            target += "?" + flask_request.query_string.decode("utf-8", "replace")
+        return flask_redirect("/login?next=" + quote(target, safe=""))
+    ok, code = _auth_check()
+    if not ok:
+        flask_session.clear()
+        _AUTH_STATE["mode"] = "required"
+        return flask_redirect(f"/login?error={code}")
+    _AUTH_STATE["mode"] = "ok"
+    return None
 
 
 @app.server.route("/auth/login", methods=["POST"])
 def _auth_login():
-    ok, message = _validate_f1tv_auth()
-    if ok:
-        flask_session["authenticated"] = True
-        flask_session["auth_user"] = "f1tv"
-        next_url = flask_request.form.get("next", "/dash")
-        return flask_redirect(next_url)
-    return flask_redirect("/login?error=1")
+    next_url = _safe_next(flask_request.form.get("next"))
+    if flask_request.form.get("use_stored"):
+        ok, code = _auth_check()
+        if ok:
+            flask_session["authenticated"] = True
+            _AUTH_STATE["mode"] = "ok"
+            return flask_redirect(next_url)
+        flask_session["login_error"] = _LOGIN_ERRORS.get(code, _LOGIN_ERRORS["server"])
+        return flask_redirect("/login")
+    username = (flask_request.form.get("username") or "").strip()
+    password = flask_request.form.get("password") or ""
+    if not username or not password:
+        flask_session["login_error"] = _LOGIN_ERRORS["missing"]
+        return flask_redirect("/login")
+    try:
+        f1_auth.sign_in(username, password)
+    except f1_auth.F1AuthError as exc:
+        flask_session["login_error"] = str(exc)
+        return flask_redirect("/login")
+    except Exception:
+        app.logger.exception("Unexpected F1 TV sign-in failure")
+        flask_session["login_error"] = _LOGIN_ERRORS["server"]
+        return flask_redirect("/login")
+    flask_session["authenticated"] = True
+    _AUTH_STATE["mode"] = "ok"
+    return flask_redirect(next_url)
 
 
 @app.server.route("/auth/logout", methods=["GET", "POST"])
 def _auth_logout():
     flask_session.clear()
+    try:
+        f1_auth.sign_out()
+    except Exception:
+        app.logger.exception("Could not clear the stored F1 TV token")
+    _AUTH_STATE["mode"] = "required"
     return flask_redirect("/login")
 
 # Module-level caches replace st.cache_resource / st.cache_data. The dev server
@@ -123,9 +190,6 @@ _SESSION_CACHE: dict = {}
 _CANDIDATES_CACHE: dict = {}
 _ANALYSIS_CACHE: dict = {}
 _STINT_CACHE: dict = {}
-
-# Last known F1 TV authentication posture, surfaced in the top bar.
-_AUTH_STATE = {"mode": "unknown"}
 
 
 def _cached_session(year, event, code):
@@ -228,10 +292,10 @@ def _auth_hint(detail: str) -> str:
         return ""
     return (
         "F1 now requires an F1 TV subscription to serve timing and telemetry data. "
-        "Sign in once with your F1 TV account:\n\n"
-        "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate\n\n"
-        "The stored login lasts about four days; after that run the command again. "
-        "An active F1 TV Access, Pro or Premium plan is required."
+        "Sign in once at /login with your F1 TV account; the stored login lasts "
+        "about four days. An active F1 TV Access, Pro or Premium plan is required.\n\n"
+        "Headless fallback:\n"
+        "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"
     )
 
 
@@ -244,12 +308,20 @@ def _auth_chip() -> html.Div:
     if mode == "ok":
         return html.Div(
             className="pw-status-chip is-live",
-            children=[html.Span(className="pw-dot"), "F1 TV connected"],
+            children=[
+                html.Span(className="pw-dot"),
+                "F1 TV connected",
+                html.A("Sign out", href="/auth/logout", className="pw-chip-link"),
+            ],
         )
     if mode == "required":
         return html.Div(
             className="pw-status-chip is-error",
-            children=[html.Span(className="pw-dot"), "F1 TV sign-in required"],
+            children=[
+                html.Span(className="pw-dot"),
+                "F1 TV sign-in required",
+                html.A("Sign in", href="/login", className="pw-chip-link"),
+            ],
         )
     return html.Div(
         className="pw-status-chip",
@@ -326,8 +398,6 @@ def dashboard_layout() -> html.Div:
     return html.Div(
         className="pw-page",
         children=[
-            dcc.Location(id="url", refresh=False),
-
             # ---- Top bar ------------------------------------------------------
             html.Header(
                 className="pw-topbar pw-anim-enter",
@@ -352,7 +422,7 @@ def dashboard_layout() -> html.Div:
                             html.Div(id="topbar-session", className="pw-topbar-chips"),
                         ],
                     ),
-                    html.Div(id="auth-status"),
+                    html.Div(id="auth-status", className="pw-auth-status", children=[_auth_chip()]),
                 ],
             ),
 
@@ -432,11 +502,15 @@ def dashboard_layout() -> html.Div:
                                 children=[
                                     html.Div("Data access", className="pw-rail-title"),
                                     html.P(
-                                        "F1 gates telemetry behind an F1 TV account. Sign in once, "
-                                        "then sessions stream from the API or the local disk cache.",
+                                        "F1 gates telemetry behind an F1 TV account. Sign in once at "
+                                        "/login, then sessions stream from the API or the local disk cache.",
                                         className="pw-rail-note",
                                     ),
-                                    html.Code("venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"),
+                                    html.A(
+                                        "Open F1 TV sign-in",
+                                        href="/login",
+                                        className="pw-rail-link",
+                                    ),
                                 ],
                             ),
                         ],
@@ -467,6 +541,7 @@ def dashboard_layout() -> html.Div:
                                             html.Div(
                                                 className="pw-panel pw-mt-5 pw-anim-enter pw-anim-enter-4",
                                                 children=[
+                                                    dcc.Store(id="replay-store"),
                                                     html.Div(
                                                         className="pw-panel-head",
                                                         children=[
@@ -756,23 +831,38 @@ app.layout = html.Div(
 )
 def _route(pathname, search):
     """Serve the landing page at `/`, login when unauthenticated, dashboard elsewhere."""
-    # Public pages are always accessible
     if pathname in (None, "", "/", "/landing"):
         return landing.landing_layout()
 
     if pathname == "/login":
-        error = None
-        if search and "error=" in search:
-            error = "Please sign in to access the console."
+        params = parse_qs((search or "").lstrip("?"))
+        error = flask_session.pop("login_error", None) or _LOGIN_ERRORS.get(
+            (params.get("error") or [""])[0]
+        )
+        next_url = _safe_next((params.get("next") or [None])[0])
+        ok, code = _auth_check()
         if _is_authenticated():
-            return dashboard_layout()
-        return login.login_layout(error=error, next_url=pathname)
+            if ok:
+                return dashboard_layout()
+            flask_session.clear()
+            _AUTH_STATE["mode"] = "required"
+            error = error or _LOGIN_ERRORS.get(code)
+            next_url = "/dash"
+        return login.login_layout(error=error, next_url=next_url, token_ready=ok)
 
     # Protected routes: require authentication (server before_request also blocks)
     if not _is_authenticated():
-        error = "Please sign in to access the console."
-        return login.login_layout(error=error, next_url=pathname)
-
+        return login.login_layout(
+            error=_LOGIN_ERRORS["1"],
+            next_url=_safe_next(pathname + (search or "")),
+        )
+    ok, code = _auth_check()
+    if not ok:
+        flask_session.clear()
+        _AUTH_STATE["mode"] = "required"
+        return login.login_layout(
+            error=_LOGIN_ERRORS.get(code), next_url="/dash", token_ready=False
+        )
     return dashboard_layout()
 
 
@@ -795,37 +885,53 @@ def _launch_console(*_):
 # Minitab switching — toggles visibility of the four sections
 # ============================================================================
 
-_MINITAB_SECTION_IDS = [
-    "minitab-section-telemetry",
-    "minitab-section-track",
-    "minitab-section-corners",
-    "minitab-section-stints",
-]
-
-_MINITAB_BUTTON_IDS = [
-    "minitab-telemetry",
-    "minitab-track",
-    "minitab-corners",
-    "minitab-stints",
-]
+_MINITAB_KEYS = ("telemetry", "track", "corners", "stints")
 
 
 @app.callback(
-    [Output(f"minitab-section-{key}", "style") for key in ("telemetry", "track", "corners", "stints")],
-    [Input(f"minitab-{key}", "n_clicks") for key in ("telemetry", "track", "corners", "stints")],
+    [Output(f"minitab-section-{key}", "style") for key in _MINITAB_KEYS]
+    + [Output(f"minitab-{key}", "className") for key in _MINITAB_KEYS],
+    [Input(f"minitab-{key}", "n_clicks") for key in _MINITAB_KEYS],
     prevent_initial_call=True,
 )
 def _switch_minitab(*clicks):
-    ctx = callback_context
-    if not ctx.triggered:
-        active = "telemetry"
-    else:
-        triggered = ctx.triggered_id
-        active = triggered.replace("minitab-", "") if triggered else "telemetry"
-    styles = []
-    for key in ("telemetry", "track", "corners", "stints"):
-        styles.append({"display": "block"} if key == active else {"display": "none"})
-    return styles
+    active = (callback_context.triggered_id or "minitab-telemetry").replace("minitab-", "")
+    styles = [
+        {"display": "block"} if key == active else {"display": "none"}
+        for key in _MINITAB_KEYS
+    ]
+    classes = [
+        "pw-minitab is-active" if key == active else "pw-minitab"
+        for key in _MINITAB_KEYS
+    ]
+    return styles + classes
+
+
+app.clientside_callback(
+    """
+    function (n) {
+        if (!n) { return window.dash_clientside.no_update; }
+        ["telemetry-chart", "track-map"].forEach(function (id) {
+            var gd = document.getElementById(id);
+            if (!gd || !window.Plotly) { return; }
+            var frames = gd._transitionData && gd._transitionData._frames;
+            if (frames && frames.length) {
+                var playing = window.Plotly.animate(gd, null, {
+                    frame: {duration: 45, redraw: true},
+                    transition: {duration: 0},
+                    fromcurrent: false,
+                    mode: "immediate"
+                });
+                if (playing && playing.catch) { playing.catch(function () {}); }
+            }
+        });
+        return n;
+    }
+    """,
+    Output("replay-store", "data"),
+    Input("btn-replay", "n_clicks"),
+    prevent_initial_call=True,
+)
 
 
 # ============================================================================
@@ -853,9 +959,20 @@ def _load_events(year):
     try:
         events = session_manager.available_events(year)
     except Exception:
-        return [], None
+        events = []
     if not events:
-        return [], None
+        # Fallback: common F1 Grands Prix so the UI stays usable when the API
+        # is unreachable (no internet or F1 TV token not yet authenticated).
+        events = [
+            "Bahrain Grand Prix", "Saudi Arabian Grand Prix", "Australian Grand Prix",
+            "Japanese Grand Prix", "Chinese Grand Prix", "Miami Grand Prix",
+            "Emilia Romagna Grand Prix", "Monaco Grand Prix", "Canadian Grand Prix",
+            "Spanish Grand Prix", "Austrian Grand Prix", "British Grand Prix",
+            "Hungarian Grand Prix", "Belgian Grand Prix", "Dutch Grand Prix",
+            "Italian Grand Prix", "Azerbaijan Grand Prix", "Singapore Grand Prix",
+            "United States Grand Prix", "Mexico City Grand Prix", "Brazilian Grand Prix",
+            "Las Vegas Grand Prix", "Qatar Grand Prix", "Abu Dhabi Grand Prix",
+        ]
     return [{"label": e, "value": e} for e in events], events[0]
 
 
@@ -941,9 +1058,26 @@ def _load_drivers(year, event, code):
     try:
         candidates = _cached_candidates(year, event, code)
     except Exception:
-        return [], None, [], None
-    if len(candidates) < 2:
-        return [], None, [], None
+        candidates = None
+    if candidates is None or len(candidates) < 2:
+        # Fallback: 2026 grid so the UI stays usable when FastF1 cannot be reached.
+        fallback = [
+            ("VER", "Max Verstappen", "#FF2E1F"),
+            ("NOR", "Lando Norris", "#FF8700"),
+            ("LEC", "Charles Leclerc", "#DC0000"),
+            ("PIA", "Oscar Piastri", "#FF8700"),
+            ("RUS", "George Russell", "#53B2E3"),
+            ("HAM", "Lewis Hamilton", "#53B2E3"),
+            ("ALO", "Fernando Alonso", "#009347"),
+            ("STR", "Lance Stroll", "#009347"),
+            ("TSU", "Yuki Tsunoda", "#2B44D9"),
+            ("HUL", "Nico Hulkenberg", "#2B44D9"),
+        ]
+        options = [
+            {"label": f"{code} \u2014 {name}", "value": code}
+            for code, name, _color in fallback
+        ]
+        return options, fallback[0][0], options, fallback[1][0]
 
     codes = list(candidates.index)
     options = [
@@ -1086,7 +1220,18 @@ def _build_lap_options(year, event, code, driver_a, driver_b):
         laps_a = session_manager.laps_of(session, driver_a)
         laps_b = session_manager.laps_of(session, driver_b)
     except Exception:
-        return [], None, [], None
+        # Fallback: common lap numbers when FastF1 cannot be reached.
+        opts_a = [
+            {"label": "Fastest (default)", "value": "fastest"},
+            {"label": "Lap 1", "value": 1},
+            {"label": "Lap 10", "value": 10},
+            {"label": "Lap 20", "value": 20},
+            {"label": "Lap 30", "value": 30},
+            {"label": "Lap 40", "value": 40},
+            {"label": "Lap 50", "value": 50},
+        ]
+        opts_b = list(opts_a)
+        return opts_a, "fastest", opts_b, "fastest"
 
     def options_for(laps):
         if laps.empty:
@@ -1283,22 +1428,19 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
 )
 def _corner_table(year, event, code, driver_a, driver_b, lap_a, lap_b):
     if not (year and event and code and driver_a and driver_b):
-        return html.Div(), no_update
+        return html.Div()
     if driver_a == driver_b and str(lap_a) == str(lap_b):
-        return _empty_state("Pick two laps", "Compare the same driver against a different lap of their own."), no_update
+        return _empty_state("Pick two laps", "Compare the same driver against a different lap of their own.")
     try:
         bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
     except Exception:
-        return html.Div(), no_update
+        return html.Div()
 
     breakdown = bundle["breakdown"]
     if breakdown is None or breakdown.empty:
-        return (
-            _empty_state(
-                "No corners mapped",
-                "This circuit did not return corner markers, so a per-corner breakdown is unavailable.",
-            ),
-            no_update,
+        return _empty_state(
+            "No corners mapped",
+            "This circuit did not return corner markers, so a per-corner breakdown is unavailable.",
         )
 
     frame = corner_frame(breakdown)
@@ -1366,19 +1508,12 @@ def _download_corner_csv(n_clicks, year, event, code, driver_a, driver_b, lap_a,
 )
 def _stints(year, event, code, driver_a, driver_b):
     if not (year and event and code and driver_a and driver_b):
-        return (
-            _empty_figure("Pick two drivers to see their stints."),
-            html.Div(), no_update, "",
-        )
+        return _empty_figure("Pick two drivers to see their stints."), html.Div(), ""
     try:
         stats, offsets, all_laps = _cached_stints(year, event, code)
     except Exception as exc:
         _auth_state_update(str(exc))
-        return (
-            _empty_figure(),
-            _error(f"Stint model unavailable: {exc}", exc),
-            no_update, "",
-        )
+        return _empty_figure(), _error(f"Stint model unavailable: {exc}", exc), ""
 
     pair = [driver_a, driver_b]
     if not stats.empty:
@@ -1405,7 +1540,6 @@ def _stints(year, event, code, driver_a, driver_b):
             "No stint qualified",
             "A stint needs at least three valid laps before a degradation fit is possible.",
         )
-        csv = no_update
     else:
         sv = stint_frame(stats)
         header = html.Thead(html.Tr([html.Th(c) for c in sv.columns]))
@@ -1414,7 +1548,6 @@ def _stints(year, event, code, driver_a, driver_b):
             className="pw-table-wrap",
             children=[html.Table([header, html.Tbody(rows)], className="pw-table")],
         )
-        csv = None  # download handled by separate callback
 
     caption = ""
     if not offsets.empty:

@@ -1,18 +1,16 @@
 """F1 TV login page — public route, gateway to the dashboard.
 
-Validates that an F1 TV auth token exists (via `fastf1 auth f1tv --status`)
-before granting access to `/dash`. No client-side bypass: `app.server.before_request`
-blocks unauthenticated access to every route except `/`, `/login`, `/auth/*`,
-`/_dash-*`, and `/assets/*`.
+The form posts to `/auth/login`, which calls FastF1's F1 TV sign-in and stores
+the token on the server. `app.server.before_request` blocks unauthenticated
+access to every route except `/`, `/login`, `/auth/*`, `/_dash-*` and
+`/assets/*`.
 """
 
 from __future__ import annotations
 
 import base64
 
-from dash import html, dcc
-
-from components import theme
+from dash import dcc, html
 
 _BRAND_MARK_SVG = """
 <svg xmlns="http://www.w3.org/2000/svg" width="34" height="32" viewBox="0 0 31 32">
@@ -23,7 +21,11 @@ _BRAND_MARK_SVG = """
 """.strip()
 
 
-def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
+def login_layout(
+    error: str | None = None,
+    next_url: str = "/dash",
+    token_ready: bool = False,
+) -> html.Div:
     """Login form centered on the dark pit-wall background."""
     brand_payload = base64.b64encode(_BRAND_MARK_SVG.encode("utf-8")).decode("ascii")
 
@@ -31,8 +33,9 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
     if error:
         error_el = html.Div(
             className="pw-login-error",
+            role="alert",
             children=[
-                html.Span("\u26A0", className="pw-login-error-icon"),
+                html.Span("\u26A0", className="pw-login-error-icon", **{"aria-hidden": "true"}),
                 html.Span(error, className="pw-login-error-msg"),
             ],
         )
@@ -40,7 +43,6 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
     return html.Div(
         className="pw-login-page",
         children=[
-            dcc.Location(id="login-url", refresh=False),
             html.Div(
                 className="pw-login-wrapper",
                 children=[
@@ -69,11 +71,11 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
                             ),
 
                             # Heading
-                            html.Div(
+                            html.H1(
                                 "Sign in to F1 TV",
                                 className="pw-login-title",
                             ),
-                            html.Div(
+                            html.P(
                                 "Telemetry data requires an authenticated F1 TV "
                                 "account. Sign in once to access the console.",
                                 className="pw-login-sub",
@@ -103,7 +105,10 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
                                             ),
                                             dcc.Input(
                                                 id="login-email",
+                                                name="username",
                                                 type="email",
+                                                autoComplete="username",
+                                                autoFocus=True,
                                                 placeholder="name@example.com",
                                                 className="pw-login-input",
                                                 required=True,
@@ -120,7 +125,9 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
                                             ),
                                             dcc.Input(
                                                 id="login-password",
+                                                name="password",
                                                 type="password",
+                                                autoComplete="current-password",
                                                 placeholder="\u2022\u2022\u2022\u2022\u2022\u2022",
                                                 className="pw-login-input",
                                                 required=True,
@@ -135,21 +142,36 @@ def login_layout(error: str | None = None, next_url: str = "/dash") -> html.Div:
                                 ],
                             ),
 
-                            # CLI hint
+                            # Stored-token continuation (CLI fallback flow)
+                            html.Form(
+                                className="pw-login-stored",
+                                action="/auth/login",
+                                method="POST",
+                                children=[
+                                    dcc.Input(type="hidden", name="next", value=next_url),
+                                    dcc.Input(type="hidden", name="use_stored", value="1"),
+                                    html.Button(
+                                        "Continue with saved F1 TV token",
+                                        type="submit",
+                                        className="pw-btn pw-btn-ghost pw-login-submit",
+                                    ),
+                                ],
+                            )
+                            if token_ready
+                            else None,
+
+                            # CLI fallback hint
                             html.Div(
                                 className="pw-login-hint",
                                 children=[
                                     html.Span(
-                                        "Haven't signed in yet? Run:  ",
+                                        "The stored login lasts about four days. "
+                                        "Headless fallback: ",
                                         className="pw-login-hint-text",
                                     ),
                                     html.Code(
                                         "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate",
                                         className="pw-login-hint-code",
-                                    ),
-                                    html.Span(
-                                        ", then return here.",
-                                        className="pw-login-hint-text",
                                     ),
                                 ],
                             ),

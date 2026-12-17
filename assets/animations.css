@@ -1,136 +1,20 @@
 /* =========================================================================
    Pit Wall Telemetry — Animation & Motion Utilities
-   Mirrors tokens in components/theme.py (MOTION_*, RADIUS_HERO, etc.)
-   Respects prefers-reduced-motion: all non-essential motion disabled.
+   All animation keyframes and component motion styles are consolidated in
+   assets/style.css (Entrance animations, Hover enhancements, Status chip,
+   Error shake, Minitab, Skeleton sections). This file is intentionally kept
+   minimal to avoid duplicate/conflicting definitions.
    ========================================================================= */
 
-:root {
-  --motion-fast: var(--pit-motion-fast, 150ms cubic-bezier(0.16, 1, 0.3, 1));
-  --motion-normal: var(--pit-motion-normal, 300ms cubic-bezier(0.16, 1, 0.3, 1));
-  --motion-slow: var(--pit-motion-slow, 500ms cubic-bezier(0.16, 1, 0.3, 1));
-  --motion-stagger: var(--pit-motion-stagger, 50ms);
-  --radius-hero: var(--pit-radius-hero, 24px);
-}
-
-/* ---------------------------------------------------------------- Reduced motion */
+/* Reduced-motion override — single source of truth lives in style.css;
+   this file defers to it. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* ---------------------------------------------------------------- Entrance fades */
-.pw-anim-enter {
-  opacity: 0;
-  transform: translateY(12px);
-  animation: pw-fade-up var(--motion-normal) forwards;
-}
-
-.pw-anim-enter-1 { animation-delay: var(--motion-stagger); }
-.pw-anim-enter-2 { animation-delay: calc(var(--motion-stagger) * 2); }
-.pw-anim-enter-3 { animation-delay: calc(var(--motion-stagger) * 3); }
-.pw-anim-enter-4 { animation-delay: calc(var(--motion-stagger) * 4); }
-.pw-anim-enter-5 { animation-delay: calc(var(--motion-stagger) * 5); }
-.pw-anim-enter-6 { animation-delay: calc(var(--motion-stagger) * 6); }
-
-@keyframes pw-fade-up {
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* ---------------------------------------------------------------- Hover lift (no layout shift) */
-.pw-hover-lift {
-  transition: transform var(--motion-fast), box-shadow var(--motion-fast),
-    border-color var(--motion-fast);
-}
-
-.pw-hover-lift:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.5);
-  border-color: var(--pit-line-strong);
-}
-
-/* ---------------------------------------------------------------- Minitab active underline */
-.pw-minitab {
-  position: relative;
-  color: var(--pit-muted);
-  transition: color var(--motion-fast);
-  cursor: pointer;
-  padding: 6px 0;
-}
-
-.pw-minitab:hover {
-  color: var(--pit-text-body);
-}
-
-.pw-minitab.is-active {
-  color: var(--f1-red-bright);
-  font-weight: 600;
-}
-
-.pw-minitab.is-active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--f1-red-bright);
-  border-radius: 1px;
-}
-
-/* ---------------------------------------------------------------- Skeleton loading */
-.pw-skeleton {
-  position: relative;
-  overflow: hidden;
-  background: var(--pit-panel-3);
-  border-radius: var(--radius-md, 6px);
-}
-
-.pw-skeleton::after {
-  content: "";
-  position: absolute;
-  top: 0; left: -100%; width: 100%; height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent);
-  animation: pw-shimmer 1500ms ease-in-out infinite;
-}
-
-@keyframes pw-shimmer {
-  100% { left: 100%; }
-}
-
-/* ---------------------------------------------------------------- Button press */
-.pw-btn {
-  transition: transform var(--motion-fast), opacity var(--motion-fast),
-    border-color var(--motion-fast), background var(--motion-fast);
-  cursor: pointer;
-}
-
-.pw-btn:active {
-  transform: scale(0.97);
-}
-
-/* ---------------------------------------------------------------- Status chip pulse */
-.pw-status-chip.is-live .pw-dot {
-  box-shadow: 0 0 0 0 rgba(41, 195, 106, 0.7);
-  animation: pw-pulse 2000ms ease-in-out infinite;
-}
-
-@keyframes pw-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(41, 195, 106, 0.7); }
-  70% { box-shadow: 0 0 0 8px rgba(41, 195, 106, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(41, 195, 106, 0); }
-}
-
-/* ---------------------------------------------------------------- Error shake */
-.pw-error-shake {
-  animation: pw-shake 200ms ease-in-out;
-}
-
-@keyframes pw-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
 }

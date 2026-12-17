@@ -89,8 +89,21 @@
   --pit-motion-slow: 500ms cubic-bezier(0.16, 1, 0.3, 1);
   --pit-motion-stagger: 50ms;
 
-  /* Hero / landing (Decide/Learn surface) */
-  --pit-radius-hero: 24px;
+  /* Spacing scale (4px base) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+  --s16: 64px;
+  --s20: 80px;
+  --s24: 96px;
+
+  /* Layout */
 
   /* Minitab */
   --pit-minitab-active: var(--f1-red-bright);
@@ -328,6 +341,26 @@ body *::-webkit-scrollbar-thumb:hover {
   background: var(--pit-danger);
 }
 
+.pw-auth-status {
+  flex: 0 0 auto;
+}
+
+.pw-chip-link {
+  color: var(--pit-text-body);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: var(--s2);
+  padding: 2px 0;
+}
+
+.pw-chip-link:hover {
+  color: var(--f1-red-bright);
+}
+
 /* ---- Control rail (sidebar) ---------------------------------------------- */
 
 .pw-sidebar {
@@ -338,7 +371,7 @@ body *::-webkit-scrollbar-thumb:hover {
   padding: var(--s5) var(--s4) var(--s10);
   position: sticky;
   top: var(--topbar-height);
-  height: calc(100vh - var(--topbar-height));
+  height: calc(100dvh - var(--topbar-height));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -450,6 +483,20 @@ body *::-webkit-scrollbar-thumb:hover {
   line-height: 1.55;
   color: var(--pit-faint);
   margin: 0;
+}
+
+.pw-rail-link {
+  display: inline-block;
+  margin-top: var(--s3);
+  color: var(--f1-red-bright);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pw-rail-link:hover {
+  color: var(--pit-text);
 }
 
 .pw-rail-note code {
@@ -1274,6 +1321,10 @@ body *::-webkit-scrollbar-thumb:hover {
     display: none;
   }
 
+  .pw-auth-status {
+    margin-left: auto;
+  }
+
   .pw-verdict {
     grid-template-columns: 1fr;
   }
@@ -1294,6 +1345,15 @@ body *::-webkit-scrollbar-thumb:hover {
 }
 
 @media (max-width: 700px) {
+  .pw-topbar {
+    gap: var(--s3);
+    padding: 0 var(--s4);
+  }
+
+  .pw-brand-sub {
+    display: none;
+  }
+
   .pw-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1564,7 +1624,7 @@ a[role="button"]:active {
 
 .pw-hero {
   position: relative;
-  padding: var(--s20) var(--s8) var(--s16);
+  padding: var(--s24) var(--s8) var(--s20);
   overflow: hidden;
 }
 
@@ -1642,7 +1702,7 @@ a[role="button"]:active {
 /* ---- Buttons ------------------------------------------------------------- */
 
 .pw-btn-primary {
-  background: var(--f1-red-bright);
+  background: var(--f1-red);
   color: #ffffff;
   border: none;
   padding: var(--s3) var(--s6);
@@ -1656,7 +1716,7 @@ a[role="button"]:active {
 }
 
 .pw-btn-primary:hover {
-  background: var(--f1-red);
+  background: var(--f1-red-deep);
   box-shadow: 0 0 24px rgba(225, 6, 0, 0.35);
 }
 
@@ -1694,20 +1754,20 @@ a[role="button"]:active {
   letter-spacing: -0.02em;
   color: var(--pit-text);
   text-transform: uppercase;
-  margin: 0 0 var(--s2) 0;
+  margin: 0 0 var(--s4) 0;
 }
 
 .pw-section-sub {
   font-size: 1rem;
   line-height: 1.6;
   color: var(--pit-muted);
-  margin: 0;
+  margin: 0 0 var(--s12) 0;
 }
 
 /* ---- Features grid ------------------------------------------------------- */
 
 .pw-features {
-  padding: var(--s16) var(--s8);
+  padding: var(--s24) var(--s8);
   background: var(--pit-bg);
 }
 
@@ -1765,7 +1825,7 @@ a[role="button"]:active {
 /* ---- Sessions / seasons slides ------------------------------------------ */
 
 .pw-sessions {
-  padding: var(--s16) var(--s8);
+  padding: var(--s24) var(--s8);
   background: var(--pit-panel);
 }
 
@@ -1774,7 +1834,7 @@ a[role="button"]:active {
   margin: 0 auto;
   padding: 0 var(--s4);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: var(--s5);
 }
 
@@ -1782,7 +1842,7 @@ a[role="button"]:active {
   padding: var(--s5);
   border: 1px solid var(--pit-line);
   border-radius: var(--radius-card);
-  background: var(--pit-bg);
+  background: var(--pit-panel);
 }
 
 .pw-session-year {
@@ -1821,7 +1881,7 @@ a[role="button"]:active {
 /* ---- CTA band ------------------------------------------------------------ */
 
 .pw-cta {
-  padding: var(--s16) var(--s8);
+  padding: var(--s24) var(--s8);
   background: var(--pit-bg);
 }
 
@@ -1862,6 +1922,7 @@ a[role="button"]:active {
 .pw-minitab-nav {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--s4);
   padding: var(--s3) 0 var(--s2);
   border-bottom: 1px solid var(--pit-line);
@@ -1879,6 +1940,7 @@ a[role="button"]:active {
 
 .pw-minitab-items {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s6);
 }
 
@@ -1899,6 +1961,12 @@ a[role="button"]:active {
 
 .pw-minitab:hover {
   color: var(--pit-text-body);
+}
+
+.pw-minitab:focus-visible {
+  outline: 2px solid var(--f1-red-bright);
+  outline-offset: 4px;
+  border-radius: 2px;
 }
 
 .pw-minitab.is-active {
@@ -1943,7 +2011,8 @@ a[role="button"]:active {
     flex-direction: column;
     align-items: stretch;
   }
-  .pw-btn-primary, .pw-btn-ghost {
+  .pw-hero-cta .pw-btn-primary,
+  .pw-hero-cta .pw-btn-ghost {
     width: 100%;
     text-align: center;
   }
@@ -2118,6 +2187,14 @@ a[role="button"]:active {
   color: var(--pit-faint);
 }
 
+.pw-login-input:-webkit-autofill,
+.pw-login-input:-webkit-autofill:hover,
+.pw-login-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--pit-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--pit-panel-2) inset;
+  caret-color: var(--pit-text);
+}
+
 .pw-login-submit {
   width: 100%;
   padding: var(--s3);
@@ -2172,7 +2249,7 @@ a[role="button"]:active {
   padding: var(--s1) var(--s3);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
-  transition: color var(--motion-fast), border-color var(--motion-fast);
+  transition: color var(--pit-motion-fast), border-color var(--pit-motion-fast);
 }
 
 .pw-login-back-link:hover {
@@ -2183,6 +2260,15 @@ a[role="button"]:active {
 /* ---- Responsive ---------------------------------------------------------- */
 
 @media (max-width: 480px) {
+  .pw-brand-text {
+    display: none;
+  }
+
+  .pw-status-chip {
+    gap: var(--s2);
+    padding: 0 var(--s2);
+  }
+
   .pw-login-card {
     padding: var(--s8) var(--s4);
   }

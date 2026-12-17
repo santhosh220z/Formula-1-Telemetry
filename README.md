@@ -14,13 +14,15 @@ Dash dev server on http://localhost:8050.
 
 ## F1 account authentication (required)
 
-F1 has gated all timing and telemetry data behind an authenticated F1 TV account (effective mid-October 2026; results data only stayed free). Sign in once:
+F1 has gated all timing and telemetry data behind an authenticated F1 TV account (effective mid-October 2026; results data only stayed free). Start the app and sign in at http://localhost:8050/login with your F1 TV email and password.
+
+An active F1 TV Access, Pro or Premium subscription is required. The app stores the FastF1 token server-side and never keeps your password; the token lives about four days, then sign in again. Anonymous visits to the console redirect to `/login`. If the website's password sign-in hits bot mitigation, authenticate from a terminal with the headless fallback (same stored token), then reload `/login` and click "Continue with saved F1 TV token":
 
 ```powershell
 venv\Scripts\python -m fastf1 auth f1tv --authenticate
 ```
 
-Enter your F1 TV email and password when prompted. An active F1 TV Access, Pro or Premium subscription is required. The token lives about four days, then run the command again. Check status with `venv\Scripts\python -m fastf1 auth f1tv --status`.
+Check token state with `venv\Scripts\python -m fastf1 auth f1tv --status`.
 
 ## Features
 
@@ -29,7 +31,7 @@ Enter your F1 TV email and password when prompted. An active F1 TV Access, Pro o
 3. Corner-by-corner analysis (V_min, braking onset, throttle pick-up, corner delta) as a table with CSV export.
 4. Stint-level tire degradation: per-stint linear fits with R², compound colors, and compound-normalized offsets.
 
-Data via [FastF1](https://docs.fastf1.dev). Without an F1 TV sign-in the app loads the calendar and results, but telemetry panels show an error explaining how to authenticate (see above). First load of a session downloads from the F1 API (needs internet); after that it's served from `.fastf1_cache/`.
+Data via [FastF1](https://docs.fastf1.dev). The landing page and login page are public; everything else requires a signed-in session. If the stored token expires, the app returns to `/login` with an explanation, and telemetry panels also show an error pointing to `/login`. First load of a session downloads from the F1 API (needs internet); after that it's served from `.fastf1_cache/`.
 
 ## Tests
 

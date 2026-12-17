@@ -223,26 +223,3 @@ def add_animation_controls(fig: go.Figure, frame_duration: int = 120) -> go.Figu
         ],
     )
     return fig
-
-
-def attach_slider_steps(fig: go.Figure, n_frames: int) -> go.Figure:
-    """Populate the animation slider with one step per frame."""
-    steps = []
-    for i in range(n_frames):
-        steps.append(
-            dict(
-                method="animate",
-                args=[
-                    [str(i)],
-                    dict(
-                        mode="immediate",
-                        frame=dict(duration=0, redraw=True),
-                        transition=dict(duration=0),
-                    ),
-                ],
-                label=str(i),
-            )
-        )
-    if fig.layout.sliders:
-        fig.layout.sliders[0]["steps"] = steps
-    return fig
