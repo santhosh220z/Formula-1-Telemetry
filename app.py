@@ -159,13 +159,20 @@ def _auth_login():
         flask_session["login_error"] = _LOGIN_ERRORS["missing"]
         return flask_redirect("/login")
     try:
-        f1_auth.sign_in(username, password)
+        result = f1_auth.sign_in(username, password)
     except f1_auth.F1AuthError as exc:
         flask_session["login_error"] = str(exc)
         return flask_redirect("/login")
     except Exception:
         app.logger.exception("Unexpected F1 TV sign-in failure")
         flask_session["login_error"] = _LOGIN_ERRORS["server"]
+        return flask_redirect("/login")
+    if not result.get("valid", False):
+        flask_session["login_error"] = (
+            "Your F1 TV credentials or subscription are not valid. "
+            "Check your email/password, or run:\n"
+            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"
+        )
         return flask_redirect("/login")
     flask_session["authenticated"] = True
     _AUTH_STATE["mode"] = "ok"
