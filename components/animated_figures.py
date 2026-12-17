@@ -89,7 +89,7 @@ def build_telemetry_frames(
     aligned: dict,
     dist_min: float,
     dist_max: float,
-    max_frames: int = 180,
+    max_frames: int = 90,
 ) -> list[go.Frame]:
     """Frames that sweep the follow-along markers across all 5 telemetry rows.
 
@@ -153,7 +153,7 @@ def build_track_map_frames(
     rotation_deg: float,
     dist_min: float,
     dist_max: float,
-    max_frames: int = 180,
+    max_frames: int = 90,
 ) -> list[go.Frame]:
     """Frames that move the follow-along dot along driver A's track path.
 

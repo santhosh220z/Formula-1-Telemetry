@@ -189,13 +189,10 @@ def _auth_logout():
     _AUTH_STATE["mode"] = "required"
     return flask_redirect("/login")
 
-# Module-level caches replace st.cache_resource / st.cache_data. The dev server
-# runs in one process, so plain dicts give us the same effect: sessions are
-# loaded once and analysis artifacts are keyed on (year, event, code, drivers,
-# laps) so dragging the follow slider only re-renders figures.
 _SESSION_CACHE: dict = {}
 _CANDIDATES_CACHE: dict = {}
 _ANALYSIS_CACHE: dict = {}
+_FRAME_CACHE: dict = {}
 _STINT_CACHE: dict = {}
 
 
@@ -1260,10 +1257,8 @@ def _build_lap_options(year, event, code, driver_a, driver_b):
     Output("telemetry-chart", "figure"),
     Output("track-map", "figure"),
     Output("stats-strip", "children"),
-    Output("pos-readout", "children"),
     Output("follow-slider", "min"),
     Output("follow-slider", "max"),
-    Output("follow-slider", "value"),
     Output("follow-slider", "marks"),
     Output("track-legend", "children"),
     Output("auth-status", "children"),
@@ -1274,16 +1269,15 @@ def _build_lap_options(year, event, code, driver_a, driver_b):
     Input("driver-b", "value"),
     Input("lap-a", "value"),
     Input("lap-b", "value"),
-    Input("follow-slider", "value"),
     Input("corner-guides", "value"),
     prevent_initial_call=True,
 )
-def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_dist, guides):
+def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, guides):
     if not (year and event and code and driver_a and driver_b):
         empty = _empty_figure("Pick a season, Grand Prix, session and two drivers.")
         return (
             empty, empty,
-            html.Div("Select drivers and laps."), "", 0, 1, 0, {},
+            html.Div("Select drivers and laps."), 0, 1, 0, {},
             html.Div(), _auth_chip(),
         )
 
@@ -1292,7 +1286,7 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         return (
             empty, empty,
             html.Div("Same driver on both sides: pick two different laps to compare a driver against themselves."),
-            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
+            0, 1, 0, {}, html.Div(), _auth_chip(),
         )
 
     try:
@@ -1302,14 +1296,14 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
                 empty, empty,
                 _error("This session loaded without lap timing data, so no telemetry comparison is possible.",
                        "timing data has not been loaded yet"),
-                "", 0, 1, 0, {}, html.Div(), _auth_chip(),
+                0, 1, 0, {}, html.Div(), _auth_chip(),
             )
     except Exception as exc:
         _auth_state_update(str(exc))
         empty = _empty_figure("Lap timing data unavailable.")
         return (
             empty, empty, _error(f"Lap timing data unavailable: {exc}", exc),
-            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
+            0, 1, 0, {}, html.Div(), _auth_chip(),
         )
 
     try:
@@ -1320,7 +1314,7 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         return (
             empty, empty,
             _error(f"Analysis failed: {exc}. Try different drivers or laps, or clear .fastf1_cache if data looks stale.", exc),
-            "", 0, 1, 0, {}, html.Div(), _auth_chip(),
+            0, 1, 0, {}, html.Div(), _auth_chip(),
         )
 
     _AUTH_STATE["mode"] = "ok"
@@ -1335,14 +1329,11 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         step = max(1, int((dist_max - dist_min) // 10))
         marks = {d: f"{d}" for d in range(int(dist_min), int(dist_max) + 1, step)}
 
-    fd = follow_dist if follow_dist is not None else dist_min
-    fd = max(dist_min, min(dist_max, float(fd)))
-
     telemetry_fig = telemetry_figure(
         aligned,
         corners=breakdown if "on" in (guides or []) else None,
         highlight=None,
-        follow_distance=fd,
+        follow_distance=dist_min,
     )
     # --- animation frames: sweep the follow markers across all rows ----------
     telemetry_frames = build_telemetry_frames(aligned, dist_min, dist_max)
@@ -1351,7 +1342,7 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
 
     track_fig = track_map_figure(
         aligned, bundle["corners_df"], bundle["rotation"],
-        bundle["sectors"], highlight_distance=None, follow_distance=fd,
+        bundle["sectors"], highlight_distance=None, follow_distance=dist_min,
     )
     track_frames = build_track_map_frames(aligned, bundle["rotation"], dist_min, dist_max)
     track_fig.frames = track_frames
@@ -1398,7 +1389,46 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
         ],
     )
 
+    return (
+        telemetry_fig, track_fig, stats,
+        dist_min, dist_max, marks,
+        _track_legend(aligned), _auth_chip(),
+    )
+
+
+@app.callback(
+    Output("pos-readout", "children"),
+    Output("follow-slider", "value"),
+    Input("follow-slider", "value"),
+    State("season-year", "value"),
+    State("gp-select", "value"),
+    State("session-select", "value"),
+    State("driver-a", "value"),
+    State("driver-b", "value"),
+    State("lap-a", "value"),
+    State("lap-b", "value"),
+    prevent_initial_call=True,
+)
+def _update_follow_readout(fd, year, event, code, driver_a, driver_b, lap_a, lap_b):
+    """Update the position readout and clamp the slider without re-running analysis.
+
+    Uses the cached _analysis_bundle so dragging the slider does not re-download
+    session data or rebuild animation frames.
+    """
+    if not (year and event and code and driver_a and driver_b):
+        return "", 0
+    try:
+        bundle = _analysis_bundle(year, event, code, driver_a, driver_b, lap_a, lap_b)
+    except Exception:
+        return "", 0
+
+    aligned = bundle["aligned"]
+    grid = aligned["grid"]
+    dist_min, dist_max = float(grid[0]), float(grid[-1])
+
+    fd = max(dist_min, min(dist_max, float(fd)))
     pos = values_at_distance(aligned["a"], fd)
+
     readout = html.Div(
         className="pw-readout",
         children=[
@@ -1414,12 +1444,7 @@ def _run_analysis(year, event, code, driver_a, driver_b, lap_a, lap_b, follow_di
             html.Span(f"{pos['brake']:.0f}%"),
         ],
     )
-
-    return (
-        telemetry_fig, track_fig, stats, readout,
-        dist_min, dist_max, fd, marks,
-        _track_legend(aligned), _auth_chip(),
-    )
+    return readout, fd
 
 
 @app.callback(
