@@ -161,7 +161,13 @@ def _auth_login():
     try:
         result = f1_auth.sign_in(username, password)
     except f1_auth.F1AuthError as exc:
-        flask_session["login_error"] = str(exc)
+        flask_session["login_error"] = (
+            "Direct email/password login may not be supported by F1 TV. "
+            "Please run the CLI auth first:\n"
+            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate\n"
+            "Then click \"Continue with saved F1 TV token\" below.\n\n"
+            f"Original error: {exc}"
+        )
         return flask_redirect("/login")
     except Exception:
         app.logger.exception("Unexpected F1 TV sign-in failure")
@@ -170,8 +176,9 @@ def _auth_login():
     if not result.get("valid", False):
         flask_session["login_error"] = (
             "Your F1 TV credentials or subscription are not valid. "
-            "Check your email/password, or run:\n"
-            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate"
+            "Try running the CLI auth first:\n"
+            "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate\n"
+            "Then click \"Continue with saved F1 TV token\" below."
         )
         return flask_redirect("/login")
     flask_session["authenticated"] = True

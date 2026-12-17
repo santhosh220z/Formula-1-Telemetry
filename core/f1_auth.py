@@ -19,8 +19,9 @@ from fastf1.internals.f1account import (
     token_manager,
 )
 from fastf1.internals.f1account.login import login as _login
+from fastf1.internals.f1account.browser import login_browser as _login_browser
 
-__all__ = ["F1AuthError", "sign_in", "sign_out", "status"]
+__all__ = ["F1AuthError", "sign_in", "sign_out", "status", "login_browser"]
 
 
 def status() -> dict:
@@ -66,3 +67,15 @@ def sign_in(username: str, password: str) -> dict:
 def sign_out() -> None:
     """Forget the stored F1 TV token."""
     token_manager.clear()
+
+
+def login_browser() -> dict:
+    """Sign in through the browser (OAuth) and persist the token.
+
+    Opens a local server and prints a URL to open in your browser.
+    Intended for CLI use: ``venv\\Scripts\\python -m fastf1 auth f1tv --authenticate``.
+    Raises F1AuthError on failure.
+    """
+    token = _login_browser()
+    token_manager.get(force_renew=True, auth_func=lambda: token)
+    return status()

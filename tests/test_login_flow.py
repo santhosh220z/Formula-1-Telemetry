@@ -132,7 +132,8 @@ def test_login_failure_shows_f1_error_and_keeps_session_anonymous(app_module, mo
     assert resp.headers["Location"] == "/login"
     with client.session_transaction() as sess:
         assert not sess.get("authenticated")
-        assert sess["login_error"] == "Invalid username or password."
+        assert "Direct email/password login may not be supported" in sess["login_error"]
+        assert "fastf1 auth f1tv --authenticate" in sess["login_error"]
 
 
 def test_login_missing_fields_never_calls_fastf1(app_module, monkeypatch):
@@ -273,7 +274,7 @@ def test_login_layout_omits_stored_button_until_token_usable():
     layout = login.login_layout(token_ready=True, next_url="/dash")
     comps = list(_walk(layout))
     stored_forms = [
-        c for c in comps if isinstance(c, html.Form) and c.className == "pw-login-stored"
+        c for c in comps if isinstance(c, html.Form) and "pw-login-stored" in c.className
     ]
     assert len(stored_forms) == 1
     hidden = {
@@ -285,7 +286,7 @@ def test_login_layout_omits_stored_button_until_token_usable():
 
     no_token = list(_walk(login.login_layout(token_ready=False)))
     assert not [
-        c for c in no_token if isinstance(c, html.Form) and c.className == "pw-login-stored"
+        c for c in no_token if isinstance(c, html.Form) and "pw-login-stored" in c.className
     ]
 
 

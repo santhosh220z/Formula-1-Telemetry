@@ -144,7 +144,7 @@ def login_layout(
 
                             # Stored-token continuation (CLI fallback flow)
                             html.Form(
-                                className="pw-login-stored",
+                                className="pw-login-stored pw-login-stored-primary",
                                 action="/auth/login",
                                 method="POST",
                                 children=[
@@ -153,7 +153,7 @@ def login_layout(
                                     html.Button(
                                         "Continue with saved F1 TV token",
                                         type="submit",
-                                        className="pw-btn pw-btn-ghost pw-login-submit",
+                                        className="pw-btn pw-btn-primary pw-login-submit pw-login-submit-stored",
                                     ),
                                 ],
                             )
@@ -165,13 +165,17 @@ def login_layout(
                                 className="pw-login-hint",
                                 children=[
                                     html.Span(
-                                        "The stored login lasts about four days. "
-                                        "Headless fallback: ",
+                                        "Direct email/password login may not work with F1 TV. "
+                                        "Recommended flow: ",
                                         className="pw-login-hint-text",
                                     ),
                                     html.Code(
                                         "venv\\Scripts\\python -m fastf1 auth f1tv --authenticate",
                                         className="pw-login-hint-code",
+                                    ),
+                                    html.Span(
+                                        " first, then click \"Continue with saved F1 TV token\" above.",
+                                        className="pw-login-hint-text",
                                     ),
                                 ],
                             ),

@@ -2205,6 +2205,26 @@ a[role="button"]:active {
   text-transform: uppercase;
 }
 
+/* ---- Stored-token button (primary recommended path) -------------------- */
+
+.pw-login-stored-primary {
+  margin-top: var(--s5);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--pit-line);
+}
+
+.pw-login-submit-stored {
+  background: var(--pit-panel-2);
+  border: 1px solid var(--pit-line-strong);
+  color: var(--pit-text-body);
+}
+
+.pw-login-submit-stored:hover {
+  background: var(--pit-panel-3);
+  border-color: var(--f1-red-bright);
+  color: var(--pit-text);
+}
+
 /* ---- Hint ---------------------------------------------------------------- */
 
 .pw-login-hint {
